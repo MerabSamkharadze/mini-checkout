@@ -42,10 +42,10 @@ or already on your machine.
 git clone <this repository>
 cd mini-checkout
 
-npm install                 # also generates the Prisma client
-
 cp .env.example .env
 cp .env.test.example .env.test
+
+npm install                 # also generates the Prisma client
 
 docker compose up -d        # PostgreSQL + the empty test database
 npm run setup               # applies migrations, then seeds the catalogue
