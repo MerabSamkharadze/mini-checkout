@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: lint · types · tests · build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mini_checkout
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mini_checkout?schema=public
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # `postinstall` generates the Prisma client, so nothing generated needs committing.
+      - run: npm ci
+
+      - name: Create the test database
+        run: PGPASSWORD=postgres psql -h localhost -U postgres -c 'CREATE DATABASE mini_checkout_test'
+
+      - name: Point the test suite at it
+        run: echo 'DATABASE_URL="postgresql://postgres:postgres@localhost:5432/mini_checkout_test?schema=public"' > .env.test
+
+      - run: npm run lint
+
+      - run: npm run typecheck
+
+      # Applies the migrations to the test database, then runs unit and
+      # integration tests — including the concurrent-checkout cases.
+      - run: npm test
+
+      - name: Apply migrations to the development database
+        run: npx prisma migrate deploy
+
+      - run: npm run build
