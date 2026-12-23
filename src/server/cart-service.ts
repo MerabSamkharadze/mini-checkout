@@ -1,0 +1,148 @@
+import { prisma } from "./db";
+import { calculateTotals, lineTotalCents, type Totals } from "@/domain/pricing";
+import { NotFoundError, OutOfStockError, ProductUnavailableError } from "./errors";
+
+export interface CartLineView {
+  productId: string;
+  slug: string;
+  name: string;
+  emoji: string | null;
+  unitPriceCents: number;
+  quantity: number;
+  lineTotalCents: number;
+  /** Stock on hand right now, so the UI can warn before checkout rejects the line. */
+  availableStock: number;
+}
+
+export interface CartView {
+  id: string;
+  items: CartLineView[];
+  totals: Totals;
+}
+
+/**
+ * Resolve the cart for an incoming request.
+ *
+ * A cart id from a cookie is only honoured while that cart is still open: once
+ * a cart has been turned into an order it is finished, and the next request
+ * starts a fresh one. That keeps `Order.cartId` unique — a cart becomes an
+ * order exactly once — without the client having to know anything about it.
+ */
+export async function getOrCreateCartId(cartId?: string | null): Promise<string> {
+  if (cartId) {
+    const open = await prisma.cart.findFirst({
+      where: { id: cartId, order: { is: null } },
+      select: { id: true },
+    });
+    if (open) return open.id;
+  }
+
+  const created = await prisma.cart.create({ data: {}, select: { id: true } });
+  return created.id;
+}
+
+export async function getCartView(cartId: string): Promise<CartView> {
+  const items = await prisma.cartItem.findMany({
+    where: { cartId },
+    orderBy: { createdAt: "asc" },
+    include: { product: true },
+  });
+
+  const lines: CartLineView[] = items.map((item) => ({
+    productId: item.productId,
+    slug: item.product.slug,
+    name: item.product.name,
+    emoji: item.product.emoji,
+    unitPriceCents: item.product.priceCents,
+    quantity: item.quantity,
+    lineTotalCents: lineTotalCents({
+      unitPriceCents: item.product.priceCents,
+      quantity: item.quantity,
+    }),
+    availableStock: item.product.stock,
+  }));
+
+  return { id: cartId, items: lines, totals: calculateTotals(lines) };
+}
+
+/**
+ * Add to the cart, or raise the quantity if the product is already in it.
+ *
+ * The stock check here is a courtesy to the customer: it fails fast instead of
+ * letting them reach the checkout with an impossible basket. It is NOT what
+ * keeps stock correct — only the atomic reservation inside `placeOrder` can do
+ * that, because anything checked before a transaction can be stale by the time
+ * the order is written.
+ */
+export async function addItem(cartId: string, productId: string, quantity: number): Promise<CartView> {
+  await prisma.$transaction(async (tx) => {
+    const product = await tx.product.findUnique({
+      where: { id: productId },
+      select: { id: true, name: true, stock: true, active: true },
+    });
+
+    if (!product) throw new NotFoundError("Product");
+    if (!product.active) throw new ProductUnavailableError(productId);
+
+    const existing = await tx.cartItem.findUnique({
+      where: { cartId_productId: { cartId, productId } },
+      select: { quantity: true },
+    });
+
+    const nextQuantity = (existing?.quantity ?? 0) + quantity;
+
+    if (nextQuantity > product.stock) {
+      throw new OutOfStockError(product.id, product.name, nextQuantity, product.stock);
+    }
+
+    await tx.cartItem.upsert({
+      where: { cartId_productId: { cartId, productId } },
+      create: { cartId, productId, quantity: nextQuantity },
+      update: { quantity: nextQuantity },
+    });
+  });
+
+  return getCartView(cartId);
+}
+
+/** Set an exact quantity. Quantity 0 removes the line. */
+export async function setItemQuantity(
+  cartId: string,
+  productId: string,
+  quantity: number,
+): Promise<CartView> {
+  if (quantity === 0) return removeItem(cartId, productId);
+
+  await prisma.$transaction(async (tx) => {
+    const line = await tx.cartItem.findUnique({
+      where: { cartId_productId: { cartId, productId } },
+      select: { id: true, product: { select: { id: true, name: true, stock: true, active: true } } },
+    });
+
+    if (!line) throw new NotFoundError("Cart item");
+    if (!line.product.active) throw new ProductUnavailableError(productId);
+
+    if (quantity > line.product.stock) {
+      throw new OutOfStockError(line.product.id, line.product.name, quantity, line.product.stock);
+    }
+
+    await tx.cartItem.update({ where: { id: line.id }, data: { quantity } });
+  });
+
+  return getCartView(cartId);
+}
+
+export async function removeItem(cartId: string, productId: string): Promise<CartView> {
+  await prisma.cartItem.deleteMany({ where: { cartId, productId } });
+  return getCartView(cartId);
+}
+
+/** Total units in the cart — the number on the header badge. */
+export async function countCartItems(cartId: string): Promise<number> {
+  const result = await prisma.cartItem.aggregate({
+    where: { cartId },
+    _sum: { quantity: true },
+  });
+
+  return result._sum.quantity ?? 0;
+}
