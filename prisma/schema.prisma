@@ -1,0 +1,138 @@
+// Mini Checkout — data model
+//
+// Conventions
+//   * Money is stored as an integer number of minor units (cents). Never a float:
+//     0.1 + 0.2 must not become 0.30000000000000004 in an invoice.
+//   * Order rows carry a snapshot of the product (name, slug, unit price) because a
+//     product's price or name may change after the order is placed; an invoice must
+//     not change with it.
+//   * Primary keys are UUIDv7: globally unique like a UUIDv4, but time-ordered, so
+//     inserts stay at the right edge of the index instead of scattering across it.
+
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+model Product {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  slug        String   @unique
+  name        String
+  description String
+  /// Unit price in minor units (cents) of `currency`.
+  priceCents  Int
+  currency    String   @default("USD") @db.Char(3)
+  /// Units available to sell. Never allowed to go below zero (see checkout).
+  stock       Int
+  emoji       String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([active])
+}
+
+model Cart {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  items CartItem[]
+  order Order?
+}
+
+model CartItem {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  cartId    String   @db.Uuid
+  productId String   @db.Uuid
+  quantity  Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  /// One row per product per cart: adding the same product twice raises the quantity.
+  @@unique([cartId, productId])
+  @@index([cartId])
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FULFILLED
+  CANCELLED
+}
+
+model Order {
+  id     String      @id @default(uuid(7)) @db.Uuid
+  /// Short human-readable reference shown to the customer and used in URLs.
+  reference String   @unique
+  status OrderStatus @default(PENDING)
+  email  String
+
+  currency      String @default("USD") @db.Char(3)
+  subtotalCents Int
+  shippingCents Int
+  taxCents      Int
+  totalCents    Int
+
+  /// Optional client-supplied key that makes POST /api/orders safe to retry.
+  idempotencyKey String? @unique
+  /// The cart this order was created from; kept for traceability, one order per cart.
+  cartId         String? @unique @db.Uuid
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  items  OrderItem[]
+  events OrderEvent[]
+  cart   Cart?        @relation(fields: [cartId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id      String @id @default(uuid(7)) @db.Uuid
+  orderId String @db.Uuid
+
+  /// The product this line refers to. Restricted on delete: an order line must keep
+  /// pointing at a real product row.
+  productId String @db.Uuid
+
+  /// Snapshot of the product as it was when the order was placed.
+  productName    String
+  productSlug    String
+  unitPriceCents Int
+  quantity       Int
+  lineTotalCents Int
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, productId])
+  @@index([orderId])
+}
+
+/// Append-only status history. Answers "when was this order paid?" without
+/// having to trust a single mutable column.
+model OrderEvent {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  orderId    String       @db.Uuid
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  note       String?
+  createdAt  DateTime     @default(now()) @db.Timestamptz(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
