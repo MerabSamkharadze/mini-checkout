@@ -1,0 +1,57 @@
+import { listProducts } from "@/server/product-service";
+import { formatMoney } from "@/domain/money";
+import { AddToCartButton } from "@/components/add-to-cart-button";
+
+export default async function CataloguePage() {
+  const products = await listProducts();
+
+  return (
+    <>
+      <h1 className="text-2xl font-semibold tracking-tight">Catalogue</h1>
+      <p className="mt-1 text-sm text-muted">
+        Stock is live: what you see here is the number the checkout will reserve.
+      </p>
+
+      <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {products.map((product) => (
+          <li
+            key={product.id}
+            className="flex flex-col rounded-xl border border-border bg-surface p-5"
+          >
+            <div className="text-3xl" aria-hidden>
+              {product.emoji}
+            </div>
+
+            <h2 className="mt-3 font-medium">{product.name}</h2>
+            <p className="mt-1 flex-1 text-sm text-muted">{product.description}</p>
+
+            <div className="mt-4 flex items-baseline justify-between">
+              <span className="text-lg font-semibold">
+                {formatMoney(product.priceCents, product.currency)}
+              </span>
+              <StockBadge stock={product.stock} />
+            </div>
+
+            <AddToCartButton productId={product.id} soldOut={product.stock === 0} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function StockBadge({ stock }: { stock: number }) {
+  if (stock === 0) {
+    return <span className="text-xs font-medium text-muted">Sold out</span>;
+  }
+
+  if (stock <= 3) {
+    return (
+      <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+        Only {stock} left
+      </span>
+    );
+  }
+
+  return <span className="text-xs text-muted">{stock} in stock</span>;
+}
