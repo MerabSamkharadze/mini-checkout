@@ -1,6 +1,13 @@
-import { prisma } from "./db";
+import { prisma, type Tx } from "./db";
+import { MAX_LINE_QUANTITY } from "@/domain/cart";
 import { calculateTotals, lineTotalCents, type Totals } from "@/domain/pricing";
-import { NotFoundError, OutOfStockError, ProductUnavailableError } from "./errors";
+import {
+  CartAlreadyOrderedError,
+  NotFoundError,
+  OutOfStockError,
+  ProductUnavailableError,
+  QuantityLimitError,
+} from "./errors";
 
 export interface CartLineView {
   productId: string;
@@ -24,9 +31,9 @@ export interface CartView {
  * Resolve the cart for an incoming request.
  *
  * A cart id from a cookie is only honoured while that cart is still open: once
- * a cart has been turned into an order it is finished, and the next request
- * starts a fresh one. That keeps `Order.cartId` unique — a cart becomes an
- * order exactly once — without the client having to know anything about it.
+ * a cart has been turned into an order it is finished, and the next add starts a
+ * fresh one. That keeps `Order.cartId` unique — a cart becomes an order exactly
+ * once — without the client having to know anything about it.
  */
 export async function getOrCreateCartId(cartId?: string | null): Promise<string> {
   if (cartId) {
@@ -39,6 +46,23 @@ export async function getOrCreateCartId(cartId?: string | null): Promise<string>
 
   const created = await prisma.cart.create({ data: {}, select: { id: true } });
   return created.id;
+}
+
+/**
+ * Hold a cart until the transaction ends, or refuse if it is an order already.
+ *
+ * A checkout reads the cart, queues for the stock and only then writes the
+ * order. A change confirmed in between would be missing from that order; a
+ * removed product would even be charged. So the checkout and every change start
+ * here: they take turns, and the second sees what the first has done.
+ */
+export async function lockOpenCart(tx: Tx, cartId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "Cart" WHERE "id" = ${cartId}::uuid FOR UPDATE`;
+
+  // Not part of the statement above: that one took its snapshot before it
+  // waited, and would miss an order written in the meantime.
+  const order = await tx.order.findUnique({ where: { cartId }, select: { id: true } });
+  if (order) throw new CartAlreadyOrderedError();
 }
 
 export async function getCartView(cartId: string): Promise<CartView> {
@@ -76,6 +100,8 @@ export async function getCartView(cartId: string): Promise<CartView> {
  */
 export async function addItem(cartId: string, productId: string, quantity: number): Promise<CartView> {
   await prisma.$transaction(async (tx) => {
+    await lockOpenCart(tx, cartId);
+
     const product = await tx.product.findUnique({
       where: { id: productId },
       select: { id: true, name: true, stock: true, active: true },
@@ -84,22 +110,18 @@ export async function addItem(cartId: string, productId: string, quantity: numbe
     if (!product) throw new NotFoundError("Product");
     if (!product.active) throw new ProductUnavailableError(productId);
 
-    const existing = await tx.cartItem.findUnique({
+    // Checking the result afterwards is safe: throwing rolls the increment back.
+    const line = await tx.cartItem.upsert({
       where: { cartId_productId: { cartId, productId } },
+      create: { cartId, productId, quantity },
+      update: { quantity: { increment: quantity } },
       select: { quantity: true },
     });
 
-    const nextQuantity = (existing?.quantity ?? 0) + quantity;
-
-    if (nextQuantity > product.stock) {
-      throw new OutOfStockError(product.id, product.name, nextQuantity, product.stock);
+    if (line.quantity > MAX_LINE_QUANTITY) throw new QuantityLimitError(MAX_LINE_QUANTITY);
+    if (line.quantity > product.stock) {
+      throw new OutOfStockError(product.id, product.name, line.quantity, product.stock);
     }
-
-    await tx.cartItem.upsert({
-      where: { cartId_productId: { cartId, productId } },
-      create: { cartId, productId, quantity: nextQuantity },
-      update: { quantity: nextQuantity },
-    });
   });
 
   return getCartView(cartId);
@@ -114,6 +136,8 @@ export async function setItemQuantity(
   if (quantity === 0) return removeItem(cartId, productId);
 
   await prisma.$transaction(async (tx) => {
+    await lockOpenCart(tx, cartId);
+
     const line = await tx.cartItem.findUnique({
       where: { cartId_productId: { cartId, productId } },
       select: { id: true, product: { select: { id: true, name: true, stock: true, active: true } } },
@@ -133,7 +157,11 @@ export async function setItemQuantity(
 }
 
 export async function removeItem(cartId: string, productId: string): Promise<CartView> {
-  await prisma.cartItem.deleteMany({ where: { cartId, productId } });
+  await prisma.$transaction(async (tx) => {
+    await lockOpenCart(tx, cartId);
+    await tx.cartItem.deleteMany({ where: { cartId, productId } });
+  });
+
   return getCartView(cartId);
 }
 

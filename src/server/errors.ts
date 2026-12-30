@@ -48,6 +48,12 @@ export class ProductUnavailableError extends ConflictError {
   }
 }
 
+export class QuantityLimitError extends ConflictError {
+  constructor(limit: number) {
+    super("quantity_limit", `One order can hold at most ${limit} of the same product`, { limit });
+  }
+}
+
 /** A retry repeats the whole request; the same key with other contents is not one. */
 export class IdempotencyKeyReusedError extends AppError {
   constructor() {
@@ -58,6 +64,12 @@ export class IdempotencyKeyReusedError extends AppError {
 export class InvalidStatusTransitionError extends ConflictError {
   constructor(from: string, to: string) {
     super("invalid_status_transition", `An order cannot go from ${from} to ${to}`, { from, to });
+  }
+}
+
+export class CartAlreadyOrderedError extends ConflictError {
+  constructor() {
+    super("cart_already_ordered", "This cart has already been ordered");
   }
 }
 

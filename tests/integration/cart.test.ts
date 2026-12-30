@@ -100,6 +100,19 @@ describe("cart", () => {
     await expect(setItemQuantity(cartId, product.id, 3)).rejects.toBeInstanceOf(OutOfStockError);
   });
 
+  it("holds at most 99 of one product, however they were added", async () => {
+    const product = await createProduct({ stock: 500 });
+    const cartId = await getOrCreateCartId(null);
+    await addItem(cartId, product.id, 98);
+
+    await expect(addItem(cartId, product.id, 2)).rejects.toMatchObject({
+      status: 409,
+      code: "quantity_limit",
+      details: { limit: 99 },
+    });
+    expect((await addItem(cartId, product.id, 1)).items[0].quantity).toBe(99);
+  });
+
   it("removes a line, and stays quiet when asked to remove one that is already gone", async () => {
     const product = await createProduct();
     const cartId = await getOrCreateCartId(null);

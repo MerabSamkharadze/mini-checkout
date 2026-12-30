@@ -1,12 +1,26 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createCart, createProduct, openConnections, prisma, resetDatabase } from "../helpers/db";
+import {
+  createCart,
+  createProduct,
+  openConnections,
+  prisma,
+  resetDatabase,
+  waitForBlockedSessions,
+} from "../helpers/db";
+import {
+  addItem,
+  countCartItems,
+  getOrCreateCartId,
+  removeItem,
+  setItemQuantity,
+} from "@/server/cart-service";
 import { placeOrder, transitionOrder } from "@/server/order-service";
 import { OutOfStockError } from "@/server/errors";
 
 /**
  * The checks the assignment's "handle concurrent purchases" bonus is really
- * about. Each case runs real parallel transactions against PostgreSQL; none of
- * them can pass by accident if the reservation is written as read-then-write.
+ * about. Each case runs real parallel transactions against PostgreSQL, and fails
+ * once the lock or the single-statement write it is about is taken away.
  */
 
 const EMAIL = "buyer@example.com";
@@ -111,6 +125,67 @@ describe("concurrent retries", () => {
 
     expect(second.reference).toBe(first.reference);
     expect(await prisma.order.count()).toBe(1);
+  });
+});
+
+describe("concurrent cart changes", () => {
+  it("counts every one of five simultaneous adds of the same product", async () => {
+    const product = await createProduct({ stock: 10 });
+    const cartId = await getOrCreateCartId(null);
+
+    await Promise.all(Array.from({ length: 5 }, () => addItem(cartId, product.id, 1)));
+
+    expect(await countCartItems(cartId)).toBe(5);
+  });
+
+  it("does not let simultaneous adds together exceed the stock on hand", async () => {
+    const product = await createProduct({ stock: 3 });
+    const cartId = await getOrCreateCartId(null);
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, () => addItem(cartId, product.id, 1)),
+    );
+
+    const rejected = results.filter((result) => result.status === "rejected");
+    expect(rejected).toHaveLength(2);
+    for (const result of rejected) expect(result.reason).toBeInstanceOf(OutOfStockError);
+    expect(await countCartItems(cartId)).toBe(3);
+  });
+});
+
+describe("a cart changed during its own checkout", () => {
+  it.each([
+    ["an add", (cartId: string, productId: string) => addItem(cartId, productId, 1)],
+    ["a new quantity", (cartId: string, productId: string) => setItemQuantity(cartId, productId, 5)],
+    ["a removal", (cartId: string, productId: string) => removeItem(cartId, productId)],
+  ])("refuses %s that the order can no longer reflect", async (_name, changeCart) => {
+    const popular = await createProduct();
+    const other = await createProduct();
+    const cartId = await createCart([
+      { productId: popular.id, quantity: 1 },
+      { productId: other.id, quantity: 1 },
+    ]);
+
+    // Another buyer is ahead in the queue for the popular product, so the
+    // checkout stops halfway: it has read the cart but not written the order.
+    const queue = { joined: Promise.withResolvers<void>(), left: Promise.withResolvers<void>() };
+    const anotherBuyer = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Product" WHERE "id" = ${popular.id}::uuid FOR UPDATE`;
+      queue.joined.resolve();
+      await queue.left.promise;
+    });
+    await queue.joined.promise;
+    const checkout = placeOrder({ cartId, email: EMAIL });
+    await waitForBlockedSessions(1);
+
+    // The change has to wait for the checkout. If it does not, it is done here.
+    const change = changeCart(cartId, other.id);
+    await Promise.race([change, waitForBlockedSessions(2)]);
+    queue.left.resolve();
+
+    await expect(change).rejects.toMatchObject({ status: 409, code: "cart_already_ordered" });
+    expect((await checkout).items.map((item) => item.quantity)).toEqual([1, 1]);
+    await anotherBuyer;
   });
 });
 

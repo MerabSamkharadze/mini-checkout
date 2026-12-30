@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import { prisma } from "@/server/db";
 
 export { prisma };
@@ -23,6 +24,21 @@ const POOL_SIZE = 10;
  */
 export async function openConnections(): Promise<void> {
   await Promise.all(Array.from({ length: POOL_SIZE }, () => prisma.$executeRaw`SELECT pg_sleep(0.05)`));
+}
+
+/** Resolves once this many sessions are waiting for a lock that another one holds. */
+export async function waitForBlockedSessions(count: number): Promise<void> {
+  await vi.waitUntil(
+    async () => {
+      const [{ blocked }] = await prisma.$queryRaw<[{ blocked: number }]>`
+        SELECT count(*)::int AS blocked
+          FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'
+      `;
+      return blocked === count;
+    },
+    { timeout: 5_000 },
+  );
 }
 
 let sequence = 0;

@@ -1,4 +1,5 @@
 import { Prisma, type OrderStatus } from "@/generated/prisma/client";
+import { lockOpenCart } from "./cart-service";
 import { prisma, type Tx } from "./db";
 import { calculateTotals } from "@/domain/pricing";
 import { canTransition, holdsStock } from "@/domain/order-status";
@@ -63,23 +64,27 @@ interface ReservedProduct {
 /**
  * Turn a cart into an order.
  *
- * Correctness under concurrent checkouts rests on three decisions:
+ * Correctness under concurrent checkouts rests on four decisions:
  *
- * 1. **Stock is reserved by a conditional UPDATE, not by read-then-write.**
+ * 1. **The cart is locked first**, by a checkout and by every change to it, so
+ *    an order holds exactly what the cart held, and one cart cannot become two
+ *    orders.
+ *
+ * 2. **Stock is reserved by a conditional UPDATE, not by read-then-write.**
  *    `UPDATE … SET stock = stock - $q WHERE id = $id AND stock >= $q` takes a
  *    row lock; a second transaction wanting the same row blocks on it, and when
  *    the first commits, PostgreSQL re-evaluates the WHERE clause against the
  *    new row version (READ COMMITTED's EvalPlanQual re-check). The loser sees
  *    0 updated rows and is rejected. No `SELECT` can be stale, no retry loop is
- *    needed, and stock can never go negative — a CHECK constraint in migration
- *    `02_invariants` makes the database refuse it outright if this code is ever
- *    wrong.
+ *    needed, and stock can never go negative — a CHECK constraint in the
+ *    `invariants` migration makes the database refuse it outright if this code
+ *    is ever wrong.
  *
- * 2. **Rows are locked in a deterministic order** (sorted by product id), so
+ * 3. **Products are locked in a deterministic order** (sorted by product id), so
  *    two carts holding the same two products block each other instead of
  *    deadlocking.
  *
- * 3. **The price comes back from the same UPDATE's RETURNING clause**, i.e.
+ * 4. **The price comes back from the same UPDATE's RETURNING clause**, i.e.
  *    from the row this transaction has just locked. The client never sends a
  *    price, and no price read earlier in the request can be used: what is
  *    charged is what the database holds at the moment stock is taken.
@@ -105,10 +110,6 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
       const winner = await findReplay(idempotencyKey, email);
       if (winner) return winner;
 
-      if (isUniqueViolation(error, "cartId")) {
-        throw new ConflictError("cart_already_ordered", "This cart has already been ordered");
-      }
-
       if (isUniqueViolation(error, "reference") && attempt < 3) continue;
 
       throw error;
@@ -117,9 +118,11 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
 }
 
 async function createOrderInTransaction(tx: Tx, input: PlaceOrderInput): Promise<string> {
+  await lockOpenCart(tx, input.cartId);
+
   const cartItems = await tx.cartItem.findMany({
     where: { cartId: input.cartId },
-    orderBy: { productId: "asc" }, // deterministic lock order — see (2) above
+    orderBy: { productId: "asc" }, // deterministic lock order — see (3) above
     select: { productId: true, quantity: true },
   });
 
@@ -177,8 +180,7 @@ async function createOrderInTransaction(tx: Tx, input: PlaceOrderInput): Promise
     select: { id: true },
   });
 
-  // The cart has become an order; emptying it stops a double submit from
-  // charging twice even when the client forgets to send an idempotency key.
+  // What was in the cart is in the order now.
   await tx.cartItem.deleteMany({ where: { cartId: input.cartId } });
 
   return order.id;

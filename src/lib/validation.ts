@@ -1,16 +1,14 @@
 import { z } from "zod";
-
-/** Quantities are small on purpose: a basket of 999 of one thing is a mistake or a bot. */
-const quantity = z.number().int().min(1).max(99);
+import { MAX_LINE_QUANTITY } from "@/domain/cart";
 
 export const addItemSchema = z.object({
   productId: z.string().uuid(),
-  quantity: quantity.default(1),
+  quantity: z.number().int().min(1).max(MAX_LINE_QUANTITY).default(1),
 });
 
 export const setQuantitySchema = z.object({
   /** 0 removes the line. */
-  quantity: z.number().int().min(0).max(99),
+  quantity: z.number().int().min(0).max(MAX_LINE_QUANTITY),
 });
 
 export const placeOrderSchema = z.object({
