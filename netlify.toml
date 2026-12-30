@@ -1,0 +1,11 @@
+# The public demo. Netlify builds the `live` branch; see README → The live demo.
+
+[build]
+  # Migrations come first, so new code never meets an old schema. They hold a
+  # session-level lock and therefore take the direct address of the database; the
+  # application connects through its pooler.
+  command = 'DATABASE_URL="$DATABASE_URL_UNPOOLED" npm run setup && npm run build'
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "24"
