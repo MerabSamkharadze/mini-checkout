@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { findOrderByReference } from "@/server/order-service";
 import { formatMoney } from "@/domain/money";
+import { LocalTime } from "@/components/local-time";
 import { OrderActions } from "@/components/order-actions";
 import type { OrderStatus } from "@/generated/prisma/client";
 
@@ -20,7 +21,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Order {order.reference}</h1>
           <p className="mt-1 text-sm text-muted">
-            Placed {new Date(order.createdAt).toLocaleString("en-GB")} · receipt to {order.email}
+            Placed <LocalTime value={order.createdAt} format="dateTime" /> · receipt to {order.email}
           </p>
         </div>
         <StatusBadge status={order.status} />
@@ -52,9 +53,9 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
           <ol className="mt-3 space-y-2 text-sm">
             {order.events.map((event) => (
               <li key={`${event.toStatus}-${event.createdAt}`} className="flex gap-3">
-                <time className="shrink-0 tabular-nums text-muted" dateTime={event.createdAt}>
-                  {new Date(event.createdAt).toLocaleTimeString("en-GB")}
-                </time>
+                <span className="shrink-0 tabular-nums text-muted">
+                  <LocalTime value={event.createdAt} format="time" />
+                </span>
                 <span>
                   {event.fromStatus ? `${event.fromStatus} → ${event.toStatus}` : event.toStatus}
                   {event.note && <span className="text-muted"> · {event.note}</span>}

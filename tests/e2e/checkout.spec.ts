@@ -70,6 +70,23 @@ test("a customer buys a product, and the order walks through its lifecycle", asy
   await expect(page.getByText("This order is closed")).toBeVisible();
 });
 
+test("an order is dated by the visitor's clock, not by the server's", async ({ browser }) => {
+  // Fourteen hours ahead of UTC: no server is likely to be in this time zone.
+  const timezoneId = "Pacific/Kiritimati";
+  const page = await (await browser.newContext({ timezoneId })).newPage();
+  await fillCart(page, "Ceramic Dripper", 1);
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+
+  const placed = page.getByText(/^Placed/).locator("time");
+  const moment = new Date((await placed.getAttribute("datetime"))!);
+  const visitorsTime = moment.toLocaleString("en-GB", { timeZone: timezoneId });
+
+  await expect(placed).toHaveText(visitorsTime);
+  await page.reload(); // now the page arrives as HTML from the server
+  await expect(placed).toHaveText(visitorsTime);
+});
+
 test("every page fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const overflow = () =>
