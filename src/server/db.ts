@@ -12,6 +12,9 @@ if (!connectionString) {
 function createPrismaClient() {
   return new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
+    // Buyers of a popular product queue twice: for a connection (`maxWait`) and
+    // then for its row. Prisma's default gives up on the first after 2 seconds.
+    transactionOptions: { maxWait: 15_000, timeout: 15_000 },
     log: process.env.PRISMA_LOG === "query" ? ["query", "warn", "error"] : ["warn", "error"],
   });
 }

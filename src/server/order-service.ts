@@ -99,9 +99,8 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
   // so a losing insert retries with a new one rather than failing the customer.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const orderId = await prisma.$transaction(
-        async (tx) => createOrderInTransaction(tx, { cartId, email, idempotencyKey }),
-        { timeout: 15_000 },
+      const orderId = await prisma.$transaction((tx) =>
+        createOrderInTransaction(tx, { cartId, email, idempotencyKey }),
       );
       return await requireOrderById(orderId);
     } catch (error) {
