@@ -1,138 +1,67 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import type { CartView } from "@/server/cart-service";
+import type { CartLineView, CartView } from "@/server/cart-service";
+import { MAX_LINE_QUANTITY } from "@/domain/cart";
 import { formatMoney } from "@/domain/money";
+import { PRICING_COPY } from "@/domain/pricing";
 import { placeOrder, removeFromCart, setCartQuantity } from "@/lib/client";
+import { ErrorMessage } from "./error-message";
+import { useMutation } from "./use-mutation";
 
 export function CartEditor({ cart }: { cart: CartView }) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [busyProductId, setBusyProductId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const mutation = useMutation();
   const [email, setEmail] = useState("");
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
+  const busy = mutation.busy || isPlacingOrder;
+  const { currency } = cart.totals;
+
   /**
-   * One idempotency key per checkout attempt, kept across retries: a
-   * double-click, a dropped connection or an impatient reload all send the same
-   * key, and the API answers with the order it already created instead of a
-   * second one.
+   * One idempotency key per checkout attempt. Sending the same request again —
+   * a double-click, a dropped connection — repeats the key, and the API answers
+   * with the order it already created. A corrected email is a different request,
+   * so it gets a key of its own. A reload forgets the key and does not need it:
+   * the cart page then finds the order through the cart.
    */
-  const idempotencyKey = useRef<string | null>(null);
+  const attempt = useRef<{ email: string; key: string } | null>(null);
 
-  function nextIdempotencyKey(): string {
-    idempotencyKey.current ??= crypto.randomUUID();
-    return idempotencyKey.current;
-  }
-
-  async function mutate(productId: string, action: () => Promise<unknown>) {
-    setBusyProductId(productId);
-    setError(null);
-
-    try {
-      await action();
-      startTransition(() => router.refresh());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not update the cart");
-    } finally {
-      setBusyProductId(null);
+  function idempotencyKey(): string {
+    if (attempt.current?.email !== email) {
+      attempt.current = { email, key: crypto.randomUUID() };
     }
+    return attempt.current.key;
   }
 
   async function onPlaceOrder(event: React.FormEvent) {
     event.preventDefault();
     setIsPlacingOrder(true);
-    setError(null);
 
-    try {
-      const { order } = await placeOrder(email, nextIdempotencyKey());
-
+    const placed = await mutation.run(async () => {
+      const { order } = await placeOrder(email, idempotencyKey());
       router.push(`/orders/${order.reference}`);
-      // The cart cookie was cleared by that response, but the layout — and with
-      // it the header's cart badge — is kept across client navigations, so it
-      // has to be invalidated explicitly.
-      router.refresh();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not place the order");
-      setIsPlacingOrder(false);
-    }
-  }
+    });
 
-  if (cart.items.length === 0) {
-    return (
-      <div className="mt-8 rounded-xl border border-border bg-surface p-8 text-center">
-        <p className="text-sm text-muted">Your cart is empty.</p>
-        <Link href="/" className="mt-4 inline-block text-sm font-medium text-accent">
-          Browse the catalogue →
-        </Link>
-      </div>
-    );
+    // Once placed, the button stays busy until the order page replaces this one.
+    if (!placed) setIsPlacingOrder(false);
   }
-
-  const busy = busyProductId !== null || isPending || isPlacingOrder;
 
   return (
-    <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_20rem] lg:items-start">
+    <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
       <ul className="divide-y divide-border rounded-xl border border-border bg-surface">
         {cart.items.map((item) => (
-          <li key={item.productId} className="flex items-center gap-4 p-4">
-            <span className="text-2xl" aria-hidden>
-              {item.emoji}
-            </span>
-
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{item.name}</p>
-              <p className="text-sm text-muted">
-                {formatMoney(item.unitPriceCents, cart.totals.currency)} each
-                {item.quantity > item.availableStock && (
-                  <span className="ml-2 text-amber-600 dark:text-amber-400">
-                    only {item.availableStock} left
-                  </span>
-                )}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <QuantityButton
-                label={`Decrease quantity of ${item.name}`}
-                disabled={busy || item.quantity <= 1}
-                onClick={() =>
-                  mutate(item.productId, () => setCartQuantity(item.productId, item.quantity - 1))
-                }
-              >
-                −
-              </QuantityButton>
-
-              <span className="w-8 text-center text-sm tabular-nums">{item.quantity}</span>
-
-              <QuantityButton
-                label={`Increase quantity of ${item.name}`}
-                disabled={busy || item.quantity >= item.availableStock}
-                onClick={() =>
-                  mutate(item.productId, () => setCartQuantity(item.productId, item.quantity + 1))
-                }
-              >
-                +
-              </QuantityButton>
-            </div>
-
-            <div className="w-20 text-right text-sm font-medium tabular-nums">
-              {formatMoney(item.lineTotalCents, cart.totals.currency)}
-            </div>
-
-            <button
-              type="button"
-              aria-label={`Remove ${item.name}`}
-              disabled={busy}
-              onClick={() => mutate(item.productId, () => removeFromCart(item.productId))}
-              className="text-sm text-muted transition-colors hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400"
-            >
-              ✕
-            </button>
-          </li>
+          <CartLine
+            key={item.productId}
+            item={item}
+            currency={currency}
+            busy={busy}
+            onSetQuantity={(quantity) =>
+              mutation.run(() => setCartQuantity(item.productId, quantity))
+            }
+            onRemove={() => mutation.run(() => removeFromCart(item.productId))}
+          />
         ))}
       </ul>
 
@@ -140,20 +69,18 @@ export function CartEditor({ cart }: { cart: CartView }) {
         onSubmit={onPlaceOrder}
         className="rounded-xl border border-border bg-surface p-5 text-sm"
       >
-        <TotalRow label="Subtotal" cents={cart.totals.subtotalCents} currency={cart.totals.currency} />
+        <TotalRow label="Subtotal" cents={cart.totals.subtotalCents} currency={currency} />
         <TotalRow
           label="Shipping"
           cents={cart.totals.shippingCents}
-          currency={cart.totals.currency}
-          hint={cart.totals.shippingCents === 0 ? "free over $100" : undefined}
+          currency={currency}
+          hint={cart.totals.shippingCents === 0 ? PRICING_COPY.freeShipping : undefined}
         />
-        <TotalRow label="VAT (18%)" cents={cart.totals.taxCents} currency={cart.totals.currency} />
+        <TotalRow label={PRICING_COPY.vat} cents={cart.totals.taxCents} currency={currency} />
 
         <div className="mt-3 flex items-baseline justify-between border-t border-border pt-3 font-semibold">
           <span>Total</span>
-          <span className="tabular-nums">
-            {formatMoney(cart.totals.totalCents, cart.totals.currency)}
-          </span>
+          <span className="tabular-nums">{formatMoney(cart.totals.totalCents, currency)}</span>
         </div>
 
         <label htmlFor="email" className="mt-5 block font-medium">
@@ -178,7 +105,7 @@ export function CartEditor({ cart }: { cart: CartView }) {
           {isPlacingOrder ? "Placing order…" : "Place order"}
         </button>
 
-        {error && <p className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>}
+        <ErrorMessage message={mutation.error} />
 
         <p className="mt-3 text-xs text-muted">
           Prices are recalculated on the server when the order is written; this panel is only a
@@ -186,6 +113,80 @@ export function CartEditor({ cart }: { cart: CartView }) {
         </p>
       </form>
     </div>
+  );
+}
+
+function CartLine({
+  item,
+  currency,
+  busy,
+  onSetQuantity,
+  onRemove,
+}: {
+  item: CartLineView;
+  currency: string;
+  busy: boolean;
+  onSetQuantity: (quantity: number) => void;
+  onRemove: () => void;
+}) {
+  // When stock has fallen below what the cart holds, one less can still be more
+  // than exists: step straight down to what is left.
+  const fewer = Math.min(item.quantity - 1, item.availableStock);
+  const most = Math.min(item.availableStock, MAX_LINE_QUANTITY);
+
+  // One row where it fits; on a phone the quantity and the total move to a second.
+  return (
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3 p-4 sm:flex">
+      <span className="text-2xl" aria-hidden>
+        {item.emoji}
+      </span>
+
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">{item.name}</p>
+        <p className="text-sm text-muted">
+          {formatMoney(item.unitPriceCents, currency)} each
+          {item.quantity > item.availableStock && (
+            <span className="ml-2 text-amber-700 dark:text-amber-400">
+              only {item.availableStock} left
+            </span>
+          )}
+        </p>
+      </div>
+
+      <div className="col-start-2 row-start-2 flex items-center gap-1">
+        <QuantityButton
+          label={`Decrease quantity of ${item.name}`}
+          disabled={busy || fewer < 1}
+          onClick={() => onSetQuantity(fewer)}
+        >
+          −
+        </QuantityButton>
+
+        <span className="w-8 text-center text-sm tabular-nums">{item.quantity}</span>
+
+        <QuantityButton
+          label={`Increase quantity of ${item.name}`}
+          disabled={busy || item.quantity >= most}
+          onClick={() => onSetQuantity(item.quantity + 1)}
+        >
+          +
+        </QuantityButton>
+      </div>
+
+      <div className="col-start-3 row-start-2 w-20 text-right text-sm font-medium tabular-nums">
+        {formatMoney(item.lineTotalCents, currency)}
+      </div>
+
+      <button
+        type="button"
+        aria-label={`Remove ${item.name}`}
+        disabled={busy}
+        onClick={onRemove}
+        className="col-start-3 row-start-1 justify-self-end text-sm text-muted transition-colors hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400"
+      >
+        ✕
+      </button>
+    </li>
   );
 }
 

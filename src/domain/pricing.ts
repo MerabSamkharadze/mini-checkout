@@ -7,7 +7,7 @@
  * function is used by the cart preview and by the order that gets persisted —
  * the price a customer sees and the price we store cannot drift apart.
  */
-import { applyBasisPoints } from "./money";
+import { applyBasisPoints, formatMoney } from "./money";
 
 export interface PricingRules {
   currency: string;
@@ -24,6 +24,15 @@ export const DEFAULT_PRICING: PricingRules = {
   flatShippingCents: 990,
   taxRateBasisPoints: 1800,
 };
+
+/**
+ * The rules as the customer reads them, derived from the numbers that are
+ * charged so the copy on a page cannot drift away from them.
+ */
+export const PRICING_COPY = {
+  vat: `VAT (${DEFAULT_PRICING.taxRateBasisPoints / 100}%)`,
+  freeShipping: `free from ${formatMoney(DEFAULT_PRICING.freeShippingThresholdCents)}`,
+} as const;
 
 export interface PricedLine {
   unitPriceCents: number;

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createCart, createProduct, prisma, resetDatabase } from "../helpers/db";
 import { getOrCreateCartId } from "@/server/cart-service";
-import { placeOrder, transitionOrder } from "@/server/order-service";
+import { findReferenceByCart, placeOrder, transitionOrder } from "@/server/order-service";
 import {
   EmptyCartError,
   InvalidStatusTransitionError,
@@ -157,6 +157,16 @@ describe("placeOrder", () => {
     await placeOrder({ cartId, email: EMAIL });
 
     expect(await getOrCreateCartId(cartId)).not.toBe(cartId);
+  });
+
+  it("can still find the order through its cart, for a customer whose answer got lost", async () => {
+    const product = await createProduct();
+    const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
+    expect(await findReferenceByCart(cartId)).toBeNull();
+
+    const order = await placeOrder({ cartId, email: EMAIL });
+
+    expect(await findReferenceByCart(cartId)).toBe(order.reference);
   });
 });
 

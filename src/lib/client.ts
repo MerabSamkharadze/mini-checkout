@@ -1,6 +1,9 @@
 import type { CartView } from "@/server/cart-service";
 import type { OrderView } from "@/server/order-service";
 
+/** The API answered, and the answer was no. Without an answer it is a plain Error. */
+export class ApiError extends Error {}
+
 /**
  * Thin fetch wrapper for the browser: it unwraps the `{ error: { message } }`
  * envelope the API returns so every component can just catch an Error with a
@@ -10,6 +13,8 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
+  }).catch(() => {
+    throw new Error("No answer from the shop. Check your connection and try again.");
   });
 
   const body: unknown = await response.json().catch(() => null);
@@ -18,7 +23,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
     const message =
       (body as { error?: { message?: string } } | null)?.error?.message ??
       `Request failed with status ${response.status}`;
-    throw new Error(message);
+    throw new ApiError(message);
   }
 
   return body as T;

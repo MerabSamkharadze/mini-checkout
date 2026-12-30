@@ -1,8 +1,12 @@
+import { connection } from "next/server";
 import { listProducts } from "@/server/product-service";
 import { formatMoney } from "@/domain/money";
 import { AddToCartButton } from "@/components/add-to-cart-button";
 
 export default async function CataloguePage() {
+  // Live stock belongs to the request. Without this, `next build` prerenders the
+  // page and needs a database just to compile.
+  await connection();
   const products = await listProducts();
 
   return (
@@ -47,7 +51,7 @@ function StockBadge({ stock }: { stock: number }) {
 
   if (stock <= 3) {
     return (
-      <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+      <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
         Only {stock} left
       </span>
     );

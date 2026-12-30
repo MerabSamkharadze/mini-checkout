@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import type { OrderStatus } from "@/generated/prisma/client";
 import { ALLOWED_TRANSITIONS } from "@/domain/order-status";
 import { updateOrderStatus } from "@/lib/client";
+import { ErrorMessage } from "./error-message";
+import { useMutation } from "./use-mutation";
 
 const LABELS: Record<string, string> = {
   PAID: "Mark as paid",
@@ -18,29 +18,11 @@ const LABELS: Record<string, string> = {
  * hand. The buttons offered are exactly the transitions the domain allows.
  */
 export function OrderActions({ reference, status }: { reference: string; status: OrderStatus }) {
-  const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const { run, error, busy } = useMutation();
   const transitions = ALLOWED_TRANSITIONS[status];
 
   if (transitions.length === 0) {
     return <p className="mt-6 text-sm text-muted">This order is closed; nothing more can change.</p>;
-  }
-
-  async function onClick(next: OrderStatus) {
-    setIsSaving(true);
-    setError(null);
-
-    try {
-      await updateOrderStatus(reference, next as "PAID" | "FULFILLED" | "CANCELLED");
-      startTransition(() => router.refresh());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not update this order");
-    } finally {
-      setIsSaving(false);
-    }
   }
 
   return (
@@ -50,8 +32,10 @@ export function OrderActions({ reference, status }: { reference: string; status:
           <button
             key={next}
             type="button"
-            disabled={isSaving || isPending}
-            onClick={() => onClick(next)}
+            disabled={busy}
+            onClick={() =>
+              run(() => updateOrderStatus(reference, next as "PAID" | "FULFILLED" | "CANCELLED"))
+            }
             className={
               next === "CANCELLED"
                 ? "rounded-lg border border-border px-3 py-2 text-sm font-medium transition-colors hover:border-red-500 hover:text-red-600 disabled:opacity-40 dark:hover:text-red-400"
@@ -63,7 +47,7 @@ export function OrderActions({ reference, status }: { reference: string; status:
         ))}
       </div>
 
-      {error && <p className="mt-3 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      <ErrorMessage message={error} />
     </div>
   );
 }

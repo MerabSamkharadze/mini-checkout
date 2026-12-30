@@ -306,6 +306,12 @@ async function requireOrderById(id: string): Promise<OrderView> {
   return toOrderView(order);
 }
 
+/** The reference of the order a cart was turned into, or null while it is still open. */
+export async function findReferenceByCart(cartId: string): Promise<string | null> {
+  const order = await prisma.order.findUnique({ where: { cartId }, select: { reference: true } });
+  return order?.reference ?? null;
+}
+
 /**
  * The order an earlier attempt with this key already created, or null.
  *

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { SiteHeader } from "@/components/site-header";
+import { PRICING_COPY } from "@/domain/pricing";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
@@ -18,7 +19,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <SiteHeader />
         <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">{children}</main>
         <footer className="border-t border-border px-4 py-6 text-center text-xs text-muted sm:px-6">
-          Mini Checkout — a technical assignment. Prices include 18% VAT; orders over $100 ship free.
+          Mini Checkout — a technical assignment. {PRICING_COPY.vat} is added at checkout; shipping is{" "}
+          {PRICING_COPY.freeShipping}.
         </footer>
       </body>
     </html>

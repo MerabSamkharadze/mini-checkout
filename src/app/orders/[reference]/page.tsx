@@ -26,7 +26,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
         <StatusBadge status={order.status} />
       </div>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_20rem] lg:items-start">
+      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
         <div>
           <ul className="divide-y divide-border rounded-xl border border-border bg-surface">
             {order.items.map((item) => (
@@ -67,7 +67,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
         <div className="rounded-xl border border-border bg-surface p-5 text-sm">
           <Row label="Subtotal" cents={order.subtotalCents} currency={order.currency} />
           <Row label="Shipping" cents={order.shippingCents} currency={order.currency} />
-          <Row label="VAT (18%)" cents={order.taxCents} currency={order.currency} />
+          <Row label="VAT" cents={order.taxCents} currency={order.currency} />
           <div className="mt-3 flex items-baseline justify-between border-t border-border pt-3 font-semibold">
             <span>Total</span>
             <span className="tabular-nums">{formatMoney(order.totalCents, order.currency)}</span>

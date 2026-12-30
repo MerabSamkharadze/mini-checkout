@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotals, DEFAULT_PRICING, lineTotalCents } from "@/domain/pricing";
+import { calculateTotals, DEFAULT_PRICING, lineTotalCents, PRICING_COPY } from "@/domain/pricing";
 
 describe("calculateTotals", () => {
   it("charges nothing at all for an empty cart — including no shipping", () => {
@@ -84,6 +84,12 @@ describe("calculateTotals", () => {
     { unitPriceCents: 10.5, quantity: 1 },
   ])("refuses the nonsensical line %j", (line) => {
     expect(() => calculateTotals([line])).toThrow(RangeError);
+  });
+});
+
+describe("PRICING_COPY", () => {
+  it("tells the customer the rules that are charged", () => {
+    expect(PRICING_COPY).toEqual({ vat: "VAT (18%)", freeShipping: "free from $100.00" });
   });
 });
 
