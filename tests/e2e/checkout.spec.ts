@@ -1,0 +1,167 @@
+import { execFileSync } from "node:child_process";
+import { expect, test, type Page } from "@playwright/test";
+
+/** Every scenario starts from the same shelf: the seed puts stock and prices back. */
+test.beforeEach(() => {
+  execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"]);
+});
+
+/** Fills the cart through the API, from inside the page so the browser keeps the cookie. */
+async function fillCart(page: Page, productName: string, quantity: number) {
+  await page.goto("/");
+  await page.evaluate(
+    async ({ productName, quantity }) => {
+      const { products } = await (await fetch("/api/products")).json();
+      const { id } = products.find((product: { name: string }) => product.name === productName);
+      await fetch("/api/cart/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ productId: id, quantity }),
+      });
+    },
+    { productName, quantity },
+  );
+  await page.goto("/cart");
+  await page.getByLabel("Email for the receipt").fill("buyer@example.com");
+}
+
+/** The next checkout reaches the server, but its answer never reaches the page. */
+async function loseNextAnswer(page: Page) {
+  await page.route(
+    "**/api/orders",
+    async (route) => {
+      // Not `route.fetch()`: it would hand the answer's cookies to the browser.
+      const cookies = await page.context().cookies();
+      await fetch(route.request().url(), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: cookies.map(({ name, value }) => `${name}=${value}`).join("; "),
+        },
+        body: route.request().postData(),
+      });
+      await route.abort();
+    },
+    { times: 1 },
+  );
+}
+
+const placeOrder = (page: Page) => page.getByRole("button", { name: "Place order" }).click();
+const orderHeading = (page: Page) => page.getByRole("heading", { name: /^Order ORD-/ });
+
+test("a customer buys a product, and the order walks through its lifecycle", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "Ceramic Dripper" })
+    .getByRole("button", { name: "Add to cart" })
+    .click();
+  await page.getByRole("link", { name: "Cart 1" }).click();
+  await page.getByLabel("Email for the receipt").fill("buyer@example.com");
+  await placeOrder(page);
+
+  await expect(orderHeading(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Cart", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Mark as paid" }).click();
+  await page.getByRole("button", { name: "Mark as fulfilled" }).click();
+
+  await expect(page.getByText("PAID → FULFILLED")).toBeVisible();
+  await expect(page.getByText("This order is closed")).toBeVisible();
+});
+
+test("every page fits a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+  await page.goto("/");
+  expect(await overflow()).toBe(0);
+
+  await fillCart(page, "Hand Burr Grinder", 2);
+  expect(await overflow()).toBe(0);
+
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+  expect(await overflow()).toBe(0);
+});
+
+test("two customers reach for the last unit: one order, one clear refusal", async ({ browser }) => {
+  const customers = await Promise.all(
+    [1, 2].map(async () => {
+      const page = await (await browser.newContext()).newPage();
+      await fillCart(page, "Travel Press", 1);
+      return page;
+    }),
+  );
+
+  await Promise.all(customers.map(placeOrder));
+
+  const outcomes = await Promise.all(
+    customers.map(async (page) => {
+      const refusal = page.getByText("Only 0 × Travel Press left in stock");
+      await expect(orderHeading(page).or(refusal)).toBeVisible();
+      return (await refusal.isVisible()) ? "refused" : "ordered";
+    }),
+  );
+
+  expect(outcomes.sort()).toEqual(["ordered", "refused"]);
+});
+
+test("trying again after a lost answer opens the order that was already placed", async ({ page }) => {
+  await fillCart(page, "Travel Press", 1);
+  await loseNextAnswer(page);
+
+  await placeOrder(page);
+  await expect(page.getByText("No answer from the shop")).toBeVisible();
+
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+});
+
+test("reloading after a lost answer shows the order, not an empty cart", async ({ page }) => {
+  await fillCart(page, "Travel Press", 1);
+  await loseNextAnswer(page);
+
+  await placeOrder(page);
+  await expect(page.getByText("No answer from the shop")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Your order went through")).toBeVisible();
+  await page.getByRole("link", { name: "View your order" }).click();
+  await expect(orderHeading(page)).toBeVisible();
+});
+
+test("changing the cart after a lost answer shows the order, not an empty cart", async ({ page }) => {
+  await fillCart(page, "Hand Burr Grinder", 2);
+  await loseNextAnswer(page);
+
+  await placeOrder(page);
+  await expect(page.getByText("No answer from the shop")).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove Hand Burr Grinder" }).click();
+  await expect(page.getByText("Your order went through")).toBeVisible();
+});
+
+test("a cart that stock has fallen below is put right with one press of minus", async ({
+  browser,
+  page,
+}) => {
+  // Five kettles exist: four go into this cart, then somebody else buys three.
+  await fillCart(page, "Gooseneck Kettle", 4);
+
+  const somebodyElse = await (await browser.newContext()).newPage();
+  await fillCart(somebodyElse, "Gooseneck Kettle", 3);
+  await placeOrder(somebodyElse);
+  await expect(orderHeading(somebodyElse)).toBeVisible();
+
+  await placeOrder(page);
+  await expect(page.getByText("Only 2 × Gooseneck Kettle left in stock")).toBeVisible();
+
+  await page.getByRole("button", { name: "Decrease quantity of Gooseneck Kettle" }).click();
+  await expect(page.getByText("only 2 left")).toBeHidden();
+
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+  await expect(page.getByText("2 × $115.00")).toBeVisible();
+});

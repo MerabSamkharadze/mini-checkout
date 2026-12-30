@@ -7,7 +7,7 @@ on:
 
 jobs:
   verify:
-    name: lint · types · tests · build
+    name: lint · types · tests · build · e2e
     runs-on: ubuntu-latest
 
     services:
@@ -29,9 +29,9 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mini_checkout?schema=public
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -53,7 +53,10 @@ jobs:
       # integration tests — including the concurrent-checkout cases.
       - run: npm test
 
-      - name: Apply migrations to the development database
-        run: npx prisma migrate deploy
-
+      # The development database is still empty here: the build must not need it.
       - run: npm run build
+
+      - run: npx playwright install --with-deps --only-shell chromium
+
+      # The same production build, driven in a browser against the test database.
+      - run: npm run test:e2e
