@@ -6,8 +6,6 @@
  * Floating point is never used for arithmetic on money.
  */
 
-export type Currency = "USD";
-
 export function formatMoney(cents: number, currency: string = "USD"): string {
   if (!Number.isInteger(cents)) {
     throw new TypeError(`formatMoney expects integer minor units, received ${cents}`);

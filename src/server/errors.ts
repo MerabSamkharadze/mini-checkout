@@ -20,12 +20,6 @@ export class NotFoundError extends AppError {
   }
 }
 
-export class ValidationError extends AppError {
-  constructor(message: string, details?: unknown) {
-    super("validation_failed", message, 422, details);
-  }
-}
-
 export class ConflictError extends AppError {
   constructor(code: string, message: string, details?: unknown) {
     super(code, message, 409, details);

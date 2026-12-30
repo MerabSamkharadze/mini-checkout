@@ -29,10 +29,3 @@ export async function listProducts(): Promise<ProductView[]> {
     select: PRODUCT_FIELDS,
   });
 }
-
-export async function getProductBySlug(slug: string): Promise<ProductView | null> {
-  return prisma.product.findFirst({
-    where: { slug, active: true },
-    select: PRODUCT_FIELDS,
-  });
-}

@@ -24,10 +24,10 @@ describe("order status graph", () => {
     }
   });
 
-  it("knows which statuses still hold stock", () => {
+  it("knows which statuses still hold stock: a fulfilled order has left the shelf", () => {
     expect(holdsStock("PENDING")).toBe(true);
     expect(holdsStock("PAID")).toBe(true);
-    expect(holdsStock("FULFILLED")).toBe(true);
+    expect(holdsStock("FULFILLED")).toBe(false);
     expect(holdsStock("CANCELLED")).toBe(false);
   });
 });

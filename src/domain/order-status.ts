@@ -1,4 +1,4 @@
-import { OrderStatus } from "@/generated/prisma/client";
+import type { OrderStatus } from "@/generated/prisma/client";
 
 /**
  * Order lifecycle.
@@ -22,7 +22,7 @@ export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return ALLOWED_TRANSITIONS[from].includes(to);
 }
 
-/** Statuses whose stock is still reserved, and therefore released on cancellation. */
+/** Statuses whose units are reserved but still on the shelf, so a cancellation puts them back. */
 export function holdsStock(status: OrderStatus): boolean {
-  return status === "PENDING" || status === "PAID" || status === "FULFILLED";
+  return status === "PENDING" || status === "PAID";
 }

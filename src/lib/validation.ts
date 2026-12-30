@@ -24,6 +24,3 @@ export const updateOrderSchema = z.object({
 });
 
 export const uuidSchema = z.string().uuid();
-
-export type AddItemInput = z.infer<typeof addItemSchema>;
-export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;
