@@ -9,6 +9,12 @@ it is what happens when two people try to buy the last unit at the same moment,
 when a price changes while something sits in a cart, and when the customer
 double-clicks "Place order". All three are handled, and all three have tests.
 
+![The catalogue, with live stock on every card](docs/catalogue.png)
+
+| A checkout that lost the race for stock | The order it became |
+| --- | --- |
+| ![The cart after a refused checkout: only 2 kettles are left](docs/cart.png) | ![An order with its status, lines, totals and history](docs/order.png) |
+
 ---
 
 ## What it does
@@ -27,19 +33,19 @@ double-clicks "Place order". All three are handled, and all three have tests.
 | Inventory availability | `stock` on `Product`, surfaced in the catalogue and on every cart line |
 | No buying more than exists | Conditional `UPDATE` in `placeOrder` + `CHECK (stock >= 0)` in the database |
 | Order statuses | `OrderStatus` with a transition graph in `src/domain/order-status.ts`, plus an append-only `OrderEvent` history |
-| Concurrent purchases | Row-level reservation in one statement, deterministic lock order, compare-and-set on status changes — `tests/integration/concurrency.test.ts` |
-| Database transactions | Checkout and every status change run inside `prisma.$transaction` |
+| Concurrent purchases | Row-level reservation in one statement, deterministic lock order, a cart that is locked while it is checked out, compare-and-set on status changes — `tests/integration/concurrency.test.ts` |
+| Database transactions | Checkout, every cart change and every status change run inside `prisma.$transaction` |
 | Server-side price validation | The client never sends a price; prices come back from the `RETURNING` clause of the statement that reserves the stock |
 
 ---
 
 ## Getting started
 
-Needs **Node 20+** (developed on 24) and **PostgreSQL 15+** — either from Docker
+Needs **Node 22.13+** (developed on 24) and **PostgreSQL 15+** — either from Docker
 or already on your machine.
 
 ```bash
-git clone <this repository>
+git clone https://github.com/MerabSamkharadze/mini-checkout.git
 cd mini-checkout
 
 cp .env.example .env
@@ -59,27 +65,31 @@ and run `npm run setup`.
 ### Tests
 
 ```bash
-npm test          # 54 tests: unit + integration against the test database
+npm test                              # 74 tests: unit + integration against the test database
 npm run test:watch
+
+npx playwright install chromium       # once
+npm run build && npm run test:e2e     # 7 scenarios in a real browser, on the production build
 ```
 
-The suite applies the migrations itself before the first test, so it exercises
-the migrations as well as the code. It refuses to start against a database whose
-name does not end in `_test`.
+Both suites apply the migrations themselves before the first test, so they
+exercise the migrations as well as the code. Both refuse to start against a
+database whose name does not end in `_test`.
 
 ### Everything CI runs
 
 ```bash
-npm run lint && npm run typecheck && npm test && npm run build
+npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e
 ```
 
 ### Seeing the interesting paths by hand
 
 The seed data is uneven on purpose:
 
-- **Travel Press** has exactly **one** unit — open the cart in two browser
-  windows, add it in both, and order from both. One gets an order, the other a
-  409 with the sentence *"Only 0 × Travel Press left in stock"*.
+- **Travel Press** has exactly **one** unit — add it to the cart in two browsers
+  (or a normal and a private window: a cart is a cookie), and order from both.
+  One gets an order, the other a 409 with the sentence *"Only 0 × Travel Press
+  left in stock"*.
 - **Limited Edition Tamper** is sold out; its button is disabled.
 - Change a product's price in `npm run db:studio` while it sits in a cart, then
   check out: the order is written at the new price, and the cart preview said so.
@@ -97,8 +107,10 @@ src/
 │  ├─ cart/                 cart page
 │  ├─ orders/[reference]/   order page
 │  └─ api/                  REST API: products, cart, cart items, orders
-├─ components/              client components: the three places that mutate
+├─ components/              client components: the three places that mutate,
+│                           all through one hook (use-mutation.ts)
 ├─ domain/                  pure logic. No database, no request, no clock
+│  ├─ cart.ts               how much of one product a cart may hold
 │  ├─ money.ts              integer minor units
 │  ├─ pricing.ts            subtotal / shipping / VAT / total
 │  ├─ order-status.ts       the lifecycle as data
@@ -122,7 +134,8 @@ store cannot drift apart.
 directly on the server (no HTTP call to itself); the three interactive pieces —
 add to cart, edit cart, change order status — call the REST API from the browser
 and then `router.refresh()`, so the server stays the single source of truth for
-what is in the cart. The same API is what `curl` talks to.
+what is in the cart. A refusal refreshes the page too: being told "only 2 left"
+usually means the page was out of date. The same API is what `curl` talks to.
 
 ---
 
@@ -152,10 +165,25 @@ never exceed the stock. `SELECT … FOR UPDATE` followed by an `UPDATE` would al
 be correct but costs a round trip; `SERIALIZABLE` would be correct too and would
 force the application to handle serialisation failures and retry.
 
-**Rows are locked in a deterministic order** — cart lines are reserved sorted by
+**A cart and its checkout take turns.** The checkout and every change to a cart
+start by locking the cart's row. Otherwise a product removed while the checkout
+is queueing for stock would be confirmed as gone and charged all the same. Now
+whichever comes second waits, and a change that is too late for the order is
+refused with a 409. Whether the cart has become an order is checked in a statement
+of its own, after the lock: under READ COMMITTED the locking statement took its
+snapshot before it waited, and would miss the very order it was waiting for.
+
+**Products are locked in a deterministic order** — cart lines are reserved sorted by
 product id — so two carts holding the same two products queue behind each other
 instead of deadlocking. `tests/integration/concurrency.test.ts` fires twelve
 such checkouts, half of them with the products added in the opposite order.
+
+**Buyers of a popular product queue**, first for a database connection and then
+for the product's row, and both waits may take 15 seconds (`transactionOptions` in
+`src/server/db.ts`). Prisma's default gives up on the connection after two, which
+turned half of 600 simultaneous checkouts into a 500. Measured by hand on a laptop,
+against the production build: a thousand checkouts of one product at once end as a
+thousand orders, or as five orders and 995 refusals when five units exist.
 
 **The price comes from the row that was just locked**, via that statement's
 `RETURNING` clause. The client sends product ids and quantities and nothing
@@ -168,12 +196,20 @@ unit price as they were. Renaming or repricing a product later does not rewrite
 an invoice that has already been issued.
 
 **Checkout is idempotent.** The browser generates one key per checkout attempt
-and reuses it across retries; `Order.idempotencyKey` is unique, so a
-double-click, a dropped connection or an impatient reload gets the order that
-already exists rather than a second one. The race where both requests get past
-the lookup is handled too: the loser catches the unique violation and returns
-the winner's order. Emptying the cart inside the same transaction is a second
-line of defence for clients that send no key at all.
+and sends it again on a retry; `Order.idempotencyKey` is unique, so a
+double-click or a dropped connection gets the order that already exists rather
+than a second one. Two requests can also get past the lookup together. The second
+then finds the cart already ordered, and before reporting that it looks for the
+order its twin created. Clients choose their own keys, so a key alone proves
+nothing: with a different email it is refused with a 422, never answered with
+somebody else's order. A client that sends no key at all still cannot order one
+cart twice.
+
+**A lost answer still leads to the order.** If the answer to a checkout never
+arrives, the cookie still names the cart, and `Order.cartId` leads from it to the
+order. Trying again opens that order. After a reload, or an attempt to change the
+cart, the cart page says the order went through and links to it, instead of
+claiming the cart is empty.
 
 **The status graph is data, and changes are compare-and-set.** Transitions live
 in one map; the update carries `WHERE status = <the status we read>`, so two
@@ -194,15 +230,16 @@ the constraints mean a future endpoint, a migration script or someone with
 assignment does not ask for them, and a cart id is enough to demonstrate the
 flow. The value is validated as a UUID before it reaches a query, so an edited
 cookie produces a fresh cart instead of a 500. A cart id is honoured only while
-that cart is still open — once it has become an order the next request starts a
-new one, which keeps `Order.cartId` unique without the client having to know.
+that cart is still open — once it has become an order the next add starts a new
+one, which keeps `Order.cartId` unique without the client having to know.
 In production this cookie would be signed and, once there are accounts, carts
 would belong to users.
 
 **Rendering stays dynamic.** Next 16's Cache Components (PPR) is deliberately
 switched off in `next.config.ts`: the catalogue shows live stock, the cart comes
 from a cookie and an order page must never show a stale status, so there is
-nothing here worth caching and plenty worth getting right.
+nothing here worth caching and plenty worth getting right. The catalogue waits for
+`connection()` before it queries, so `next build` never needs a database.
 
 **Validation at the edge, with Zod.** Every request body is parsed before it
 reaches a service, and every deliberate failure is an `AppError` carrying its own
@@ -211,16 +248,25 @@ becomes a 500 that says nothing about the internals.
 
 ### Tests
 
-54 tests — unit tests for the pure domain (pricing, rounding, the status graph,
+74 tests — unit tests for the pure domain (pricing, rounding, the status graph,
 references) and integration tests that run against a real PostgreSQL, because
 the parts worth testing here *are* the database's behaviour: row locking,
-rollback, unique constraints. Test files run serially (`fileParallelism: false`)
-since they share one database and truncate between cases.
+rollback, unique constraints. The route handlers are tested on top of the same
+database: cookies, status codes, and what an error is allowed to say. Test files
+run serially (`fileParallelism: false`) since they share one database and empty it
+between cases.
 
 The concurrency tests are the ones that matter most: eight simultaneous buyers
 for three units, six buyers of four units each against a stock of ten, twelve
-checkouts crossing the same two products, two cancellations of one order. None
-of them can pass if the reservation is written as a read followed by a write.
+checkouts crossing the same two products, a double-click on the last unit, five
+adds to one cart, a cart changed during its own checkout, two cancellations of one
+order. Take away the conditional `UPDATE`, the cart lock, the lock order or the
+compare-and-set, and at least one of them fails.
+
+Seven Playwright scenarios cover what only a browser can show: the whole purchase,
+two customers after the last unit, a lost answer followed by a retry, a reload or
+a change to the cart, a cart that stock has fallen below, and every page on a
+phone.
 
 ---
 
@@ -241,8 +287,9 @@ All responses are JSON. The cart is identified by the `cart_id` cookie, so
 | `PATCH` | `/api/orders/:reference` | `{ status, note? }` | `{ order }` |
 
 Failures come back as `{ "error": { "code", "message", "details?" } }` with
-`404` (unknown product or order), `409` (`out_of_stock`, `cart_empty`,
-`invalid_status_transition`, …) or `422` (body failed validation).
+`404` (no such product, cart line or order), `409` (`out_of_stock`, `cart_empty`,
+`cart_already_ordered`, `invalid_status_transition`, …) or `422` (the body failed
+validation, or the idempotency key belongs to a different order).
 
 ```bash
 # the catalogue
@@ -295,6 +342,6 @@ describe and a week to do properly; none is needed to show how the checkout
 holds together, and guessing at them would have cost the parts that are.
 
 If this were going further, the first three things I would add are a reservation
-with a TTL (so an abandoned cart does not hold stock forever), accounts with
+with a TTL (so an unpaid order does not hold stock forever), accounts with
 carts attached to them, and an outbox table for the "order placed" email so the
 transaction stays the only source of truth.
