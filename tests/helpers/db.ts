@@ -2,13 +2,15 @@ import { prisma } from "@/server/db";
 
 export { prisma };
 
-/** Order matters only for readability — CASCADE does the work. */
-const TABLES = ['"OrderEvent"', '"OrderItem"', '"Order"', '"CartItem"', '"Cart"', '"Product"'];
-
+/**
+ * Lines and events go with their order or cart; products come last, because both
+ * refer to them. For a handful of rows this is far quicker than TRUNCATE, which
+ * creates new files for every table and index.
+ */
 export async function resetDatabase(): Promise<void> {
-  await prisma.$executeRawUnsafe(
-    `TRUNCATE TABLE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`,
-  );
+  await prisma.order.deleteMany();
+  await prisma.cart.deleteMany();
+  await prisma.product.deleteMany();
 }
 
 let sequence = 0;
