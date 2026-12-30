@@ -15,7 +15,7 @@ export const setQuantitySchema = z.object({
 
 export const placeOrderSchema = z.object({
   email: z.string().email().max(254),
-  idempotencyKey: z.string().min(8).max(128).optional(),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
 });
 
 export const updateOrderSchema = z.object({

@@ -137,6 +137,19 @@ describe("placeOrder", () => {
     expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(9);
   });
 
+  it("refuses an idempotency key that already belongs to another customer's order", async () => {
+    const product = await createProduct({ stock: 10 });
+    const theirs = await createCart([{ productId: product.id, quantity: 1 }]);
+    const mine = await createCart([{ productId: product.id, quantity: 1 }]);
+
+    await placeOrder({ cartId: theirs, email: EMAIL, idempotencyKey: "a-guessable-key" });
+
+    await expect(
+      placeOrder({ cartId: mine, email: "other@example.com", idempotencyKey: "a-guessable-key" }),
+    ).rejects.toMatchObject({ status: 422, code: "idempotency_key_reused" });
+    expect(await prisma.order.count()).toBe(1);
+  });
+
   it("finishes the cart: the same cookie starts a new one after checkout", async () => {
     const product = await createProduct();
     const cartId = await createCart([{ productId: product.id, quantity: 1 }]);

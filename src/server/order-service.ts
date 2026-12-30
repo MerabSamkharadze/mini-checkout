@@ -6,6 +6,7 @@ import { generateOrderReference } from "@/domain/reference";
 import {
   ConflictError,
   EmptyCartError,
+  IdempotencyKeyReusedError,
   InvalidStatusTransitionError,
   NotFoundError,
   OutOfStockError,
@@ -84,13 +85,10 @@ interface ReservedProduct {
  *    charged is what the database holds at the moment stock is taken.
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
-  const { cartId, email } = input;
-  const idempotencyKey = input.idempotencyKey?.trim() || null;
+  const { cartId, email, idempotencyKey = null } = input;
 
-  if (idempotencyKey) {
-    const replay = await findOrderByIdempotencyKey(idempotencyKey);
-    if (replay) return replay;
-  }
+  const replay = await findReplay(idempotencyKey, email);
+  if (replay) return replay;
 
   // A reference collision is astronomically unlikely but the column is unique,
   // so a losing insert retries with a new one rather than failing the customer.
@@ -102,11 +100,10 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
       );
       return await requireOrderById(orderId);
     } catch (error) {
-      if (idempotencyKey && isUniqueViolation(error, "idempotencyKey")) {
-        // Two requests raced with the same key: the other one won, return its order.
-        const winner = await findOrderByIdempotencyKey(idempotencyKey);
-        if (winner) return winner;
-      }
+      // This attempt may have lost to a twin carrying the same key. Whatever it
+      // was refused for, its answer is then the order the twin created.
+      const winner = await findReplay(idempotencyKey, email);
+      if (winner) return winner;
 
       if (isUniqueViolation(error, "cartId")) {
         throw new ConflictError("cart_already_ordered", "This cart has already been ordered");
@@ -308,9 +305,22 @@ async function requireOrderById(id: string): Promise<OrderView> {
   return toOrderView(order);
 }
 
-export async function findOrderByIdempotencyKey(idempotencyKey: string): Promise<OrderView | null> {
+/**
+ * The order an earlier attempt with this key already created, or null.
+ *
+ * Clients choose their own keys, so a key alone proves nothing: with another
+ * email it is refused, never answered with somebody else's order.
+ */
+export async function findReplay(
+  idempotencyKey: string | null | undefined,
+  email: string,
+): Promise<OrderView | null> {
+  if (!idempotencyKey) return null;
+
   const order = await prisma.order.findUnique({ where: { idempotencyKey }, select: ORDER_SELECT });
-  return order ? toOrderView(order) : null;
+  if (!order) return null;
+  if (order.email !== email) throw new IdempotencyKeyReusedError();
+  return toOrderView(order);
 }
 
 /**
@@ -319,8 +329,7 @@ export async function findOrderByIdempotencyKey(idempotencyKey: string): Promise
  * Prisma names the offending constraint differently depending on how the query
  * ran: the classic client lists field names in `meta.target`, while the
  * PostgreSQL driver adapter passes the database's own constraint name through
- * `meta.driverAdapterError`. Both spellings are checked here, once, instead of
- * at each of the three call sites.
+ * `meta.driverAdapterError`. Both spellings are checked here.
  */
 function isUniqueViolation(error: unknown, field: string): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {

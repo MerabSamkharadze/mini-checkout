@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, route } from "@/lib/api";
-import { findOrderByIdempotencyKey, placeOrder } from "@/server/order-service";
+import { findReplay, placeOrder } from "@/server/order-service";
 import { clearCartId, readCartId } from "@/lib/cart-cookie";
 import { placeOrderSchema } from "@/lib/validation";
 import { EmptyCartError } from "@/server/errors";
@@ -19,10 +19,8 @@ import { EmptyCartError } from "@/server/errors";
 export const POST = route(async (request: Request) => {
   const { email, idempotencyKey } = await parseJsonBody(request, placeOrderSchema);
 
-  if (idempotencyKey) {
-    const replay = await findOrderByIdempotencyKey(idempotencyKey);
-    if (replay) return NextResponse.json({ order: replay });
-  }
+  const replay = await findReplay(idempotencyKey, email);
+  if (replay) return NextResponse.json({ order: replay });
 
   const cartId = await readCartId();
   if (!cartId) throw new EmptyCartError();

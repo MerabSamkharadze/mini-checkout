@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createCart, createProduct, prisma, resetDatabase } from "../helpers/db";
+import { createCart, createProduct, openConnections, prisma, resetDatabase } from "../helpers/db";
 import { placeOrder, transitionOrder } from "@/server/order-service";
 import { OutOfStockError } from "@/server/errors";
 
@@ -11,7 +11,10 @@ import { OutOfStockError } from "@/server/errors";
 
 const EMAIL = "buyer@example.com";
 
-beforeEach(resetDatabase);
+beforeEach(async () => {
+  await resetDatabase();
+  await openConnections();
+});
 
 describe("concurrent checkout", () => {
   it("sells the last three units to exactly three of eight simultaneous buyers", async () => {
@@ -95,6 +98,19 @@ describe("concurrent checkout", () => {
 
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(0);
     expect(await prisma.order.count()).toBe(12);
+  });
+});
+
+describe("concurrent retries", () => {
+  it("gives a double-clicked checkout of the last unit one order, not an order and a refusal", async () => {
+    const product = await createProduct({ name: "Travel Press", stock: 1 });
+    const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
+    const request = { cartId, email: EMAIL, idempotencyKey: "double-click" };
+
+    const [first, second] = await Promise.all([placeOrder(request), placeOrder(request)]);
+
+    expect(second.reference).toBe(first.reference);
+    expect(await prisma.order.count()).toBe(1);
   });
 });
 

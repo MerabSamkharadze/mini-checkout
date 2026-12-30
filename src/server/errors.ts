@@ -48,6 +48,13 @@ export class ProductUnavailableError extends ConflictError {
   }
 }
 
+/** A retry repeats the whole request; the same key with other contents is not one. */
+export class IdempotencyKeyReusedError extends AppError {
+  constructor() {
+    super("idempotency_key_reused", "This idempotency key belongs to a different order", 422);
+  }
+}
+
 export class InvalidStatusTransitionError extends ConflictError {
   constructor(from: string, to: string) {
     super("invalid_status_transition", `An order cannot go from ${from} to ${to}`, { from, to });

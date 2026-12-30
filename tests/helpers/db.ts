@@ -13,6 +13,18 @@ export async function resetDatabase(): Promise<void> {
   await prisma.product.deleteMany();
 }
 
+/** What node-postgres opens at most, unless it is told otherwise. */
+const POOL_SIZE = 10;
+
+/**
+ * Opens every connection in the pool. The pool connects lazily, and requests
+ * that queue behind each other's handshake never overlap — a race test has to
+ * start from here, or it can pass without having raced.
+ */
+export async function openConnections(): Promise<void> {
+  await Promise.all(Array.from({ length: POOL_SIZE }, () => prisma.$executeRaw`SELECT pg_sleep(0.05)`));
+}
+
 let sequence = 0;
 
 export async function createProduct(
