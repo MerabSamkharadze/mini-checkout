@@ -4,16 +4,17 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CartLineView, CartView } from "@/server/cart-service";
 import { MAX_LINE_QUANTITY } from "@/domain/cart";
+import { DEMO_COPY } from "@/domain/demo";
 import { formatMoney } from "@/domain/money";
 import { PRICING_COPY } from "@/domain/pricing";
 import { placeOrder, removeFromCart, setCartQuantity } from "@/lib/client";
 import { ErrorMessage } from "./error-message";
 import { useMutation } from "./use-mutation";
 
-export function CartEditor({ cart }: { cart: CartView }) {
+export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
   const router = useRouter();
   const mutation = useMutation();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(demo ? "guest@example.com" : "");
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
 
   const busy = mutation.busy || isPlacingOrder;
@@ -96,6 +97,14 @@ export function CartEditor({ cart }: { cart: CartView }) {
           placeholder="you@example.com"
           className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-accent"
         />
+
+        {demo && (
+          <p className="mt-2 text-xs text-muted">
+            This is a demo: nothing is charged, shipped or emailed, and a made-up email will do.
+            Anyone with the link to an order can open it; orders are deleted{" "}
+            {DEMO_COPY.orderLifetime}.
+          </p>
+        )}
 
         <button
           type="submit"

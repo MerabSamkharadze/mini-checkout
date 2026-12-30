@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { readCartId } from "@/lib/cart-cookie";
 import { getCartView } from "@/server/cart-service";
+import { isDemo } from "@/server/demo-service";
 import { findReferenceByCart } from "@/server/order-service";
 import { CartEditor } from "@/components/cart-editor";
 import { Notice } from "@/components/notice";
@@ -22,7 +23,7 @@ async function CartContents() {
   const cartId = await readCartId();
   const cart = cartId ? await getCartView(cartId) : null;
 
-  if (cart && cart.items.length > 0) return <CartEditor cart={cart} />;
+  if (cart && cart.items.length > 0) return <CartEditor cart={cart} demo={isDemo} />;
 
   // Checkout clears the cookie, so a cookie that still names an ordered cart
   // means its answer never arrived. "Empty" would leave the customer guessing

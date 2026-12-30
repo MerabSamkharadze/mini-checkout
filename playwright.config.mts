@@ -6,6 +6,7 @@ const PORT = 3210;
 
 /**
  * Drives the production build in a real browser: `npm run build` comes first.
+ * It runs as the public demo, which is the shop with a few words added.
  */
 export default defineConfig({
   testDir: "tests/e2e",
@@ -17,6 +18,6 @@ export default defineConfig({
   webServer: {
     command: `npm run setup && npm run start -- -H ${HOST} -p ${PORT}`,
     url: `http://${HOST}:${PORT}`,
-    env: { DATABASE_URL: testDatabaseUrl() },
+    env: { DATABASE_URL: testDatabaseUrl(), DEMO: "true" },
   },
 });

@@ -6,6 +6,17 @@ test.beforeEach(() => {
   execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"]);
 });
 
+/** Adds one unit with the button on the product's card, then opens the cart. */
+async function addFromCatalogue(page: Page, productName: string) {
+  await page.goto("/");
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: productName })
+    .getByRole("button", { name: "Add to cart" })
+    .click();
+  await page.getByRole("link", { name: "Cart 1" }).click();
+}
+
 /** Fills the cart through the API, from inside the page so the browser keeps the cookie. */
 async function fillCart(page: Page, productName: string, quantity: number) {
   await page.goto("/");
@@ -50,13 +61,7 @@ const placeOrder = (page: Page) => page.getByRole("button", { name: "Place order
 const orderHeading = (page: Page) => page.getByRole("heading", { name: /^Order ORD-/ });
 
 test("a customer buys a product, and the order walks through its lifecycle", async ({ page }) => {
-  await page.goto("/");
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: "Ceramic Dripper" })
-    .getByRole("button", { name: "Add to cart" })
-    .click();
-  await page.getByRole("link", { name: "Cart 1" }).click();
+  await addFromCatalogue(page, "Ceramic Dripper");
   await page.getByLabel("Email for the receipt").fill("buyer@example.com");
   await placeOrder(page);
 
@@ -68,6 +73,17 @@ test("a customer buys a product, and the order walks through its lifecycle", asy
 
   await expect(page.getByText("PAID → FULFILLED")).toBeVisible();
   await expect(page.getByText("This order is closed")).toBeVisible();
+});
+
+test("a visitor of the demo is told what it is, and buys without typing anything", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Race for the last Travel Press")).toBeVisible();
+
+  await addFromCatalogue(page, "Ceramic Dripper");
+  await expect(page.getByText("This is a demo: nothing is charged")).toBeVisible();
+
+  await placeOrder(page);
+  await expect(page.getByText("receipt to guest@example.com")).toBeVisible();
 });
 
 test("an order is dated by the visitor's clock, not by the server's", async ({ browser }) => {

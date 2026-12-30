@@ -1,5 +1,6 @@
 import { connection } from "next/server";
-import { listProducts } from "@/server/product-service";
+import { isDemo } from "@/server/demo-service";
+import { listProducts, type ProductView } from "@/server/product-service";
 import { formatMoney } from "@/domain/money";
 import { AddToCartButton } from "@/components/add-to-cart-button";
 
@@ -15,6 +16,7 @@ export default async function CataloguePage() {
       <p className="mt-1 text-sm text-muted">
         Stock is live: what you see here is the number the checkout will reserve.
       </p>
+      {isDemo && <RaceInvitation products={products} />}
 
       <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {products.map((product) => (
@@ -41,6 +43,19 @@ export default async function CataloguePage() {
         ))}
       </ul>
     </>
+  );
+}
+
+/** Points a visitor of the demo at what the shop is about, while there is a last unit to race for. */
+function RaceInvitation({ products }: { products: ProductView[] }) {
+  const lastOne = products.find((product) => product.stock === 1);
+  if (!lastOne) return null;
+
+  return (
+    <p className="mt-4 rounded-lg border border-border bg-surface px-4 py-3 text-sm">
+      <span className="font-medium">Race for the last {lastOne.name}:</span> add it to the cart here
+      and in a private window, then order from both. One order goes through, the other is refused.
+    </p>
   );
 }
 
