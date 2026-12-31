@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 
 /** Every scenario starts from the same shelf: the seed puts stock and prices back. */
 test.beforeEach(() => {
@@ -39,8 +39,8 @@ async function fillCart(page: Page, productName: string, quantity: number) {
   await page.getByLabel("Email for the receipt").fill("buyer@example.com");
 }
 
-/** The next checkout reaches the server, but its answer never reaches the page. */
-async function loseNextAnswer(page: Page) {
+/** The next checkout reaches the server, but its answer does not reach the page. */
+async function loseNextAnswer(page: Page, deliver = (route: Route) => route.abort()) {
   await page.route(
     "**/api/orders",
     async (route) => {
@@ -54,7 +54,7 @@ async function loseNextAnswer(page: Page) {
         },
         body: route.request().postData(),
       });
-      await route.abort();
+      await deliver(route);
     },
     { times: 1 },
   );
@@ -169,16 +169,22 @@ test("two customers reach for the last unit: one order, one clear refusal", asyn
   expect(outcomes.sort()).toEqual(["ordered", "refused"]);
 });
 
-test("trying again after a lost answer opens the order that was already placed", async ({ page }) => {
-  await fillCart(page, "Travel Press", 1);
-  await loseNextAnswer(page);
+for (const [loss, deliver] of [
+  ["never arrived", (route: Route) => route.abort()],
+  ["broke off", (route: Route) => route.fulfill({ status: 201, body: '{"order":{"refer' })],
+  ["a gateway gave up on", (route: Route) => route.fulfill({ status: 504, body: "Gateway Timeout" })],
+] as const) {
+  test(`trying again after an answer that ${loss} opens the order already placed`, async ({ page }) => {
+    await fillCart(page, "Travel Press", 1);
+    await loseNextAnswer(page, deliver);
 
-  await placeOrder(page);
-  await expect(page.getByText("No answer from the shop")).toBeVisible();
+    await placeOrder(page);
+    await expect(page.getByText("No answer from the shop")).toBeVisible();
 
-  await placeOrder(page);
-  await expect(orderHeading(page)).toBeVisible();
-});
+    await placeOrder(page);
+    await expect(orderHeading(page)).toBeVisible();
+  });
+}
 
 test("reloading after a lost answer shows the order, not an empty cart", async ({ page }) => {
   await fillCart(page, "Travel Press", 1);

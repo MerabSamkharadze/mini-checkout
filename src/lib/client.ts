@@ -4,29 +4,33 @@ import type { OrderView } from "@/server/order-service";
 /** The API answered, and the answer was no. Without an answer it is a plain Error. */
 export class ApiError extends Error {}
 
+/** Longer than the server itself may take, see `transactionOptions` in `server/db.ts`. */
+const ANSWER_TIMEOUT_MS = 40_000;
+
+function noAnswer(): never {
+  throw new Error("No answer from the shop. Check your connection and try again.");
+}
+
 /**
  * Thin fetch wrapper for the browser: it unwraps the `{ error: { message } }`
  * envelope the API returns so every component can just catch an Error with a
- * sentence worth showing to the customer.
+ * sentence worth showing to the customer. An answer that breaks off halfway counts
+ * as none, and so does one without that envelope: it comes from a server in
+ * between that gave up waiting for the shop.
  */
-async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
+async function apiRequest<T>(url: string, init: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
-    headers: { "content-type": "application/json", ...init?.headers },
-  }).catch(() => {
-    throw new Error("No answer from the shop. Check your connection and try again.");
-  });
+    headers: { "content-type": "application/json" },
+    signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+  }).catch(noAnswer);
 
-  const body: unknown = await response.json().catch(() => null);
+  const body = await response.json().catch(noAnswer);
+  if (response.ok) return body;
 
-  if (!response.ok) {
-    const message =
-      (body as { error?: { message?: string } } | null)?.error?.message ??
-      `Request failed with status ${response.status}`;
-    throw new ApiError(message);
-  }
-
-  return body as T;
+  const refusal: string | undefined = body.error?.message;
+  if (!refusal) noAnswer();
+  throw new ApiError(refusal);
 }
 
 /**
