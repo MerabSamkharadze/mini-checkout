@@ -21,8 +21,8 @@ export interface CartLineView {
   availableStock: number;
 }
 
+/** Without the cart's id: whoever has it holds the cart, so it stays in the httpOnly cookie. */
 export interface CartView {
-  id: string;
   items: CartLineView[];
   totals: Totals;
 }
@@ -65,12 +65,15 @@ export async function lockOpenCart(tx: Tx, cartId: string): Promise<void> {
   if (order) throw new CartAlreadyOrderedError();
 }
 
-export async function getCartView(cartId: string): Promise<CartView> {
-  const items = await prisma.cartItem.findMany({
-    where: { cartId },
-    orderBy: { createdAt: "asc" },
-    include: { product: true },
-  });
+/** What the cart holds. A visitor who has not added anything has no cart yet: an empty one, then. */
+export async function getCartView(cartId: string | null): Promise<CartView> {
+  const items = cartId
+    ? await prisma.cartItem.findMany({
+        where: { cartId },
+        orderBy: { createdAt: "asc" },
+        include: { product: true },
+      })
+    : [];
 
   const lines: CartLineView[] = items.map((item) => ({
     productId: item.productId,
@@ -86,7 +89,7 @@ export async function getCartView(cartId: string): Promise<CartView> {
     availableStock: item.product.stock,
   }));
 
-  return { id: cartId, items: lines, totals: calculateTotals(lines) };
+  return { items: lines, totals: calculateTotals(lines) };
 }
 
 /**

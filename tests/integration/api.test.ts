@@ -69,11 +69,30 @@ describe("cart API", () => {
     expect((await postItem(request("POST", "<not json>"))).status).toBe(422);
   });
 
-  it("replaces a cookie edited by hand with a fresh cart", async () => {
+  it("ignores a cookie edited by hand, and the next add replaces it with a fresh cart", async () => {
+    const product = await createProduct();
     jar.set(CART_COOKIE, "1' OR '1'='1");
 
-    expect((await getCart()).status).toBe(200);
+    expect((await (await getCart()).json()).cart.items).toEqual([]);
+    expect((await postItem(request("POST", { productId: product.id }))).status).toBe(201);
     expect(uuidSchema.safeParse(jar.get(CART_COOKIE)).success).toBe(true);
+  });
+
+  it("shows a visitor without a cart an empty one, and does not start it", async () => {
+    const response = await getCart();
+
+    expect(await response.json()).toMatchObject({ cart: { items: [], totals: { totalCents: 0 } } });
+    expect(jar.has(CART_COOKIE)).toBe(false);
+    expect(await prisma.cart.count()).toBe(0);
+  });
+
+  it("keeps the cart's id, which is all it takes to use the cart, out of every answer", async () => {
+    const product = await createProduct({ stock: 5 });
+    const added = await postItem(request("POST", { productId: product.id }));
+
+    for (const answer of [added, await getCart()]) {
+      expect(await answer.text()).not.toContain(jar.get(CART_COOKIE));
+    }
   });
 });
 
@@ -109,6 +128,8 @@ describe("orders API", () => {
       expect(answer.status).toBe(409);
       expect((await answer.json()).error.code).toBe("cart_already_ordered");
     }
+
+    await getCart(); // reading the cart must not replace the cookie either
     expect(jar.get(CART_COOKIE)).toBe(cartId);
   });
 

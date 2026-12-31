@@ -18,12 +18,10 @@ export default function CartPage() {
 }
 
 async function CartContents() {
-  // A visitor who has never added anything has no cart row yet, and rendering a
-  // page must not create one.
   const cartId = await readCartId();
-  const cart = cartId ? await getCartView(cartId) : null;
+  const cart = await getCartView(cartId);
 
-  if (cart && cart.items.length > 0) return <CartEditor cart={cart} demo={isDemo} />;
+  if (cart.items.length > 0) return <CartEditor cart={cart} demo={isDemo} />;
 
   // Checkout clears the cookie, so a cookie that still names an ordered cart
   // means its answer never arrived. "Empty" would leave the customer guessing
