@@ -112,8 +112,7 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
  * the order is written.
  *
  * With an idempotency key, an add that is sent again because its answer was lost
- * counts once. The line remembers only the latest key, and that is enough: a
- * customer repeats the add they have just made, not an older one.
+ * counts once, whatever else has been added in the meantime.
  */
 export async function addItem(
   visitorsCartId: string | null,
@@ -126,7 +125,7 @@ export async function addItem(
 
     if (idempotencyKey) {
       const repeated = await tx.cartItem.findFirst({
-        where: { cartId, productId, lastAddKey: idempotencyKey },
+        where: { cartId, productId, addKeys: { has: idempotencyKey } },
         select: { id: true },
       });
       if (repeated) return cartId;
@@ -141,10 +140,11 @@ export async function addItem(
     if (!product.active) throw new ProductUnavailableError(product.id, product.name);
 
     // Checking the result afterwards is safe: throwing rolls the increment back.
+    const addKeys = idempotencyKey ? [idempotencyKey] : [];
     const line = await tx.cartItem.upsert({
       where: { cartId_productId: { cartId, productId } },
-      create: { cartId, productId, quantity, lastAddKey: idempotencyKey },
-      update: { quantity: { increment: quantity }, lastAddKey: idempotencyKey },
+      create: { cartId, productId, quantity, addKeys },
+      update: { quantity: { increment: quantity }, addKeys: { push: addKeys } },
       select: { quantity: true },
     });
 

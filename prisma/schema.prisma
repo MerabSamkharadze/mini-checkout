@@ -56,8 +56,8 @@ model CartItem {
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
-  /// The idempotency key of the latest add, so that one sent again is not counted twice.
-  lastAddKey String?
+  /// The idempotency keys of the adds counted here, so that one sent again is not counted twice.
+  addKeys String[] @default([])
 
   cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)

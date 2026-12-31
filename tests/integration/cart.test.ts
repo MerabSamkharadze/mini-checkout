@@ -128,15 +128,15 @@ describe("cart", () => {
     expect(cart.items[0]).toMatchObject({ quantity: 5, availableStock: 2 });
   });
 
-  it("counts every press once, even if its add is sent twice", async () => {
+  it("counts every press once, however late its add is sent again", async () => {
     const product = await createProduct({ stock: 5 });
     const cartId = await createCart();
 
-    for (const press of [1, 2]) {
-      await addItem(cartId, product.id, 1, `press-${press}`);
-      const { cart } = await addItem(cartId, product.id, 1, `press-${press}`);
-      expect(cart.items[0].quantity).toBe(press);
+    for (const press of ["press-1", "press-2", "press-1", "press-2"]) {
+      await addItem(cartId, product.id, 1, press);
     }
+
+    expect(await countCartItems(cartId)).toBe(2);
   });
 
   it("shows a product withdrawn from sale as one that nobody can buy any more", async () => {
