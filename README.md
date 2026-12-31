@@ -4,6 +4,9 @@ A small e-commerce application: browse a catalogue, build a cart, place an order
 Next.js 16 and TypeScript on both sides of the wire, PostgreSQL underneath,
 Prisma for access and migrations.
 
+**[Try the live demo](https://mini-checkout-demo.netlify.app)** — nothing to install,
+nothing is charged, and a made-up email will do.
+
 Written as a technical assignment. The interesting part is not the catalogue —
 it is what happens when two people try to buy the last unit at the same moment,
 when a price changes while something sits in a cart, and when the customer
@@ -366,6 +369,45 @@ Product ──< CartItem >── Cart ──1:1── Order ──< OrderItem >�
 
 Migrations are plain SQL under `prisma/migrations`, applied with
 `prisma migrate deploy` in CI and in the `npm run setup` script.
+
+---
+
+## The live demo
+
+[mini-checkout-demo.netlify.app](https://mini-checkout-demo.netlify.app) is this
+application with `DEMO=true`: its pages say that it is a demo, the email is filled
+in, and orders do not last. An order holds an email and anyone with its link can
+open it, and an empty shelf is no use to the next visitor. So every hour
+`netlify/functions/expire-orders.mts` deletes the orders older than an hour and
+puts the stock right: what the seed starts with, less what the remaining orders
+hold. It counts with the products locked, as a checkout does, so it can run while
+people are buying.
+
+Netlify builds the `live` branch the way `netlify.toml` says. A push to `main`
+publishes nothing; this does:
+
+```bash
+git push origin main:live
+```
+
+The build applies the migrations before it compiles, so new code never meets an old
+schema. The old code does meet the new one, for the minute that the build takes.
+Three variables are set in Netlify:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | The database through its connection pooler: every function instance opens connections of its own |
+| `DATABASE_URL_UNPOOLED` | The same database directly: migrations hold a session-level lock, which a pooler in transaction mode cannot keep |
+| `DEMO` | `true` |
+
+The two addresses are secret and set for production alone. The repository is public,
+and a preview of someone's pull request must not reach the database.
+
+The functions run in AWS us-east-2 and so does the database. Anywhere else, every
+query of a checkout would travel between regions.
+
+The database goes to sleep after five minutes without a visitor. The next page has to
+wake it and takes a few seconds; the ones after it do not.
 
 ---
 
