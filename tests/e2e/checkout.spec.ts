@@ -93,6 +93,11 @@ test("a visitor of the demo is told what it is, and buys without typing anything
   await expect(page.getByText("receipt to guest@example.com")).toBeVisible();
 });
 
+test("the link to an order that the demo has deleted says where it went", async ({ page }) => {
+  await page.goto("/orders/ORD-22222222");
+  await expect(page.getByText("Orders placed in this demo are deleted")).toBeVisible();
+});
+
 test("an order is dated by the visitor's clock, not by the server's", async ({ browser }) => {
   // Fourteen hours ahead of UTC: no server is likely to be in this time zone.
   const timezoneId = "Pacific/Kiritimati";
