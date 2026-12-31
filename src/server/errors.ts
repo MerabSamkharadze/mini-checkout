@@ -36,12 +36,13 @@ export class OutOfStockError extends ConflictError {
     readonly requested: number,
     readonly available: number,
   ) {
-    super("out_of_stock", `Only ${available} × ${productName} left in stock (you asked for ${requested})`, {
-      productId,
-      productName,
-      requested,
-      available,
-    });
+    super(
+      "out_of_stock",
+      available === 0
+        ? `${productName} is sold out`
+        : `Only ${available} × ${productName} left in stock (you asked for ${requested})`,
+      { productId, productName, requested, available },
+    );
   }
 }
 

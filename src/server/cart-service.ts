@@ -17,7 +17,10 @@ export interface CartLineView {
   unitPriceCents: number;
   quantity: number;
   lineTotalCents: number;
-  /** Stock on hand right now, so the UI can warn before checkout rejects the line. */
+  /**
+   * Units that can be bought right now, so the UI can warn before checkout rejects
+   * the line. A product withdrawn from sale has none, whatever is on the shelf.
+   */
   availableStock: number;
 }
 
@@ -86,7 +89,7 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
       unitPriceCents: item.product.priceCents,
       quantity: item.quantity,
     }),
-    availableStock: item.product.stock,
+    availableStock: item.product.active ? item.product.stock : 0,
   }));
 
   return { items: lines, totals: calculateTotals(lines) };

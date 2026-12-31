@@ -206,7 +206,7 @@ test("two customers reach for the last unit: one order, one clear refusal", asyn
 
   const outcomes = await Promise.all(
     customers.map(async (page) => {
-      const refusal = page.getByText("Only 0 × Travel Press left in stock");
+      const refusal = page.getByText("Travel Press is sold out");
       await expect(orderHeading(page).or(refusal)).toBeVisible();
       return (await refusal.isVisible()) ? "refused" : "ordered";
     }),

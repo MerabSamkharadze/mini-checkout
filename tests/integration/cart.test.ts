@@ -143,4 +143,14 @@ describe("cart", () => {
       expect(cart.items[0].quantity).toBe(press);
     }
   });
+
+  it("shows a product withdrawn from sale as one that nobody can buy any more", async () => {
+    const product = await createProduct({ stock: 5 });
+    const cartId = await getOrCreateCartId(null);
+    await addItem(cartId, product.id, 1);
+
+    await prisma.product.update({ where: { id: product.id }, data: { active: false } });
+
+    expect((await getCartView(cartId)).items[0].availableStock).toBe(0);
+  });
 });

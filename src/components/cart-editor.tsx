@@ -160,7 +160,7 @@ function CartLine({
           {formatMoney(item.unitPriceCents, currency)} each
           {item.quantity > item.availableStock && (
             <span className="ml-2 text-amber-700 dark:text-amber-400">
-              only {item.availableStock} left
+              {item.availableStock === 0 ? "none left" : `only ${item.availableStock} left`}
             </span>
           )}
         </p>
