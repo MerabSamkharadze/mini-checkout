@@ -41,7 +41,11 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
     setIsPlacingOrder(true);
 
     const placed = await mutation.run(async () => {
-      const { order } = await placeOrder(email, idempotencyKey());
+      const { order } = await placeOrder({
+        email,
+        idempotencyKey: idempotencyKey(),
+        expectedTotalCents: cart.totals.totalCents,
+      });
       router.push(`/orders/${order.reference}`);
     });
 
@@ -117,8 +121,8 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
         <ErrorMessage message={mutation.error} />
 
         <p className="mt-3 text-xs text-muted">
-          Prices are recalculated on the server when the order is written; this panel is only a
-          preview.
+          The server works out the total again when you order. If it is no longer this one, nothing
+          is ordered until you have seen the new one.
         </p>
       </form>
     </div>

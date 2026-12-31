@@ -139,6 +139,22 @@ test("an add sent again after a lost answer counts once", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Cart 2" })).toBeVisible();
 });
 
+test("a cart changed in another tab is shown before it is ordered", async ({ page }) => {
+  await fillCart(page, "Ceramic Dripper", 1);
+
+  const anotherTab = await page.context().newPage();
+  await anotherTab.goto("/");
+  await addButton(anotherTab, "Gooseneck Kettle").click();
+  await expect(anotherTab.getByRole("link", { name: "Cart 2" })).toBeVisible();
+
+  await placeOrder(page);
+  await expect(page.getByText("The total is now $166.38")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Gooseneck Kettle" })).toBeVisible();
+
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+});
+
 test("an email that cannot be right is refused in words", async ({ page }) => {
   await fillCart(page, "Ceramic Dripper", 1);
   await page.getByLabel("Email for the receipt").fill("me@gmail");

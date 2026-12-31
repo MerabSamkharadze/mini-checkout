@@ -10,7 +10,8 @@ import { EmptyCartError } from "@/server/errors";
  *
  * The body carries an email address and, optionally, an idempotency key — never
  * prices, never quantities: those come from the cart row and from the product
- * rows the transaction locks.
+ * rows the transaction locks. The total the customer was shown may come along,
+ * but only to be compared: if it is no longer right, nothing is ordered.
  *
  * A known idempotency key is answered before anything else is even looked at,
  * so a retry returns the original order (200) whatever has happened to the cart
@@ -20,14 +21,14 @@ import { EmptyCartError } from "@/server/errors";
  * next add starts a new cart.
  */
 export const POST = route(async (request: Request) => {
-  const { email, idempotencyKey } = await parseJsonBody(request, placeOrderSchema);
+  const checkout = await parseJsonBody(request, placeOrderSchema);
 
-  const replay = await findReplay(idempotencyKey, email);
+  const replay = await findReplay(checkout.idempotencyKey, checkout.email);
   if (replay) return NextResponse.json({ order: replay });
 
   const cartId = await readCartId();
   if (!cartId) throw new EmptyCartError();
 
-  const order = await placeOrder({ cartId, email, idempotencyKey });
+  const order = await placeOrder({ cartId, ...checkout });
   return NextResponse.json({ order }, { status: 201 });
 });

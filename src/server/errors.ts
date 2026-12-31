@@ -1,3 +1,6 @@
+import { formatMoney } from "@/domain/money";
+import type { Totals } from "@/domain/pricing";
+
 /**
  * Every failure the API can report deliberately is one of these. Anything else
  * is a bug, is logged, and becomes a 500 with no internals leaked to the client.
@@ -73,6 +76,17 @@ export class InvalidStatusTransitionError extends ConflictError {
 export class CartAlreadyOrderedError extends ConflictError {
   constructor() {
     super("cart_already_ordered", "This cart has already been ordered");
+  }
+}
+
+/** The customer agreed to another total, so they get to see this one before anything is ordered. */
+export class TotalChangedError extends ConflictError {
+  constructor(expectedTotalCents: number, { totalCents, currency }: Totals) {
+    super(
+      "total_changed",
+      `The total is now ${formatMoney(totalCents, currency)}: check the cart and order again`,
+      { expectedTotalCents, totalCents },
+    );
   }
 }
 

@@ -60,10 +60,15 @@ export function removeFromCart(productId: string) {
   return cartRequest<{ cart: CartView }>(`/api/cart/items/${productId}`, { method: "DELETE" });
 }
 
-export function placeOrder(email: string, idempotencyKey: string) {
+export function placeOrder(checkout: {
+  email: string;
+  idempotencyKey: string;
+  /** What the page shows, so that the server can refuse to charge anything else. */
+  expectedTotalCents: number;
+}) {
   return cartRequest<{ order: OrderView }>("/api/orders", {
     method: "POST",
-    body: JSON.stringify({ email, idempotencyKey }),
+    body: JSON.stringify(checkout),
   });
 }
 

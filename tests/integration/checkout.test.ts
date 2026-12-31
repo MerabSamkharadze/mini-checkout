@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createCart, createProduct, prisma, resetDatabase } from "../helpers/db";
-import { getOrCreateCartId } from "@/server/cart-service";
+import { getCartView, getOrCreateCartId } from "@/server/cart-service";
 import { findReferenceByCart, placeOrder, transitionOrder } from "@/server/order-service";
 import {
   EmptyCartError,
@@ -64,6 +64,24 @@ describe("placeOrder", () => {
 
     expect(order.items[0].unitPriceCents).toBe(1500);
     expect(order.subtotalCents).toBe(3000);
+  });
+
+  it("orders nothing at a total the customer has not seen, until they have seen it", async () => {
+    const product = await createProduct({ priceCents: 1000, stock: 5 });
+    const cartId = await createCart([{ productId: product.id, quantity: 2 }]);
+    const checkoutAsShown = async () => {
+      const { totals } = await getCartView(cartId);
+      return { cartId, email: EMAIL, expectedTotalCents: totals.totalCents };
+    };
+
+    const stale = await checkoutAsShown();
+    await prisma.product.update({ where: { id: product.id }, data: { priceCents: 1500 } });
+
+    await expect(placeOrder(stale)).rejects.toMatchObject({ status: 409, code: "total_changed" });
+    expect(await prisma.order.count()).toBe(0);
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
+
+    expect((await placeOrder(await checkoutAsShown())).subtotalCents).toBe(3000);
   });
 
   it("refuses an empty cart", async () => {

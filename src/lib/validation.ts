@@ -30,6 +30,7 @@ export const setQuantitySchema = z.object({
 export const placeOrderSchema = z.object({
   email: z.string().regex(EMAIL, "Enter an email address like you@example.com").max(254),
   idempotencyKey,
+  expectedTotalCents: z.number().int().min(0).optional(),
 });
 
 export const updateOrderSchema = z.object({

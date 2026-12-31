@@ -12,6 +12,7 @@ import {
   NotFoundError,
   OutOfStockError,
   ProductUnavailableError,
+  TotalChangedError,
 } from "./errors";
 
 export interface OrderItemView {
@@ -49,7 +50,9 @@ interface PlaceOrderInput {
   cartId: string;
   email: string;
   /** Optional client-supplied key that makes a retried checkout return the first order. */
-  idempotencyKey?: string | null;
+  idempotencyKey?: string;
+  /** The total the customer has seen: a checkout that comes to another one is refused. */
+  expectedTotalCents?: number;
 }
 
 /** Row shape returned by the stock reservation statement below. */
@@ -90,7 +93,7 @@ interface ReservedProduct {
  *    charged is what the database holds at the moment stock is taken.
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
-  const { cartId, email, idempotencyKey = null } = input;
+  const { email, idempotencyKey } = input;
 
   const replay = await findReplay(idempotencyKey, email);
   if (replay) return replay;
@@ -99,9 +102,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
   // so a losing insert retries with a new one rather than failing the customer.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const orderId = await prisma.$transaction((tx) =>
-        createOrderInTransaction(tx, { cartId, email, idempotencyKey }),
-      );
+      const orderId = await prisma.$transaction((tx) => createOrderInTransaction(tx, input));
       return await requireOrderById(orderId);
     } catch (error) {
       // This attempt may have lost to a twin carrying the same key. Whatever it
@@ -150,6 +151,11 @@ async function createOrderInTransaction(tx: Tx, input: PlaceOrderInput): Promise
   const totals = calculateTotals(
     reserved.map((line) => ({ unitPriceCents: line.priceCents, quantity: line.quantity })),
   );
+
+  // A new price, or a change made in another tab. Throwing puts the stock back.
+  if (input.expectedTotalCents !== undefined && input.expectedTotalCents !== totals.totalCents) {
+    throw new TotalChangedError(input.expectedTotalCents, totals);
+  }
 
   const order = await tx.order.create({
     data: {
@@ -325,7 +331,7 @@ export async function findReferenceByCart(cartId: string): Promise<string | null
  * email it is refused, never answered with somebody else's order.
  */
 export async function findReplay(
-  idempotencyKey: string | null | undefined,
+  idempotencyKey: string | undefined,
   email: string,
 ): Promise<OrderView | null> {
   if (!idempotencyKey) return null;
