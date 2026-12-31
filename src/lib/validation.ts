@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { MAX_LINE_QUANTITY } from "@/domain/cart";
 
+/**
+ * The rule browsers apply to `<input type="email">` (HTML Standard, "valid email
+ * address"), except that the domain needs a dot: `me@gmail` is a typo.
+ */
+const EMAIL =
+  /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+
 /** PostgreSQL cannot store a NUL character: refused here, it is a 422 and not a failed query. */
 const storableText = z
   .string()
@@ -17,7 +24,7 @@ export const setQuantitySchema = z.object({
 });
 
 export const placeOrderSchema = z.object({
-  email: z.string().email().max(254),
+  email: z.string().regex(EMAIL, "Enter an email address like you@example.com").max(254),
   idempotencyKey: storableText.trim().min(8).max(128).optional(),
 });
 

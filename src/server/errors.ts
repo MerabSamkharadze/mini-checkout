@@ -43,8 +43,11 @@ export class OutOfStockError extends ConflictError {
 }
 
 export class ProductUnavailableError extends ConflictError {
-  constructor(productId: string) {
-    super("product_unavailable", "This product is no longer available for sale", { productId });
+  constructor(productId: string, productName: string) {
+    super("product_unavailable", `${productName} is no longer available for sale`, {
+      productId,
+      productName,
+    });
   }
 }
 

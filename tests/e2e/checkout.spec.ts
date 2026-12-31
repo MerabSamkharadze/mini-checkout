@@ -103,6 +103,14 @@ test("an order is dated by the visitor's clock, not by the server's", async ({ b
   await expect(placed).toHaveText(visitorsTime);
 });
 
+test("an email that cannot be right is refused in words", async ({ page }) => {
+  await fillCart(page, "Ceramic Dripper", 1);
+  await page.getByLabel("Email for the receipt").fill("me@gmail");
+  await placeOrder(page);
+
+  await expect(page.getByText("Enter an email address like you@example.com")).toBeVisible();
+});
+
 test("every page fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   const overflow = () =>

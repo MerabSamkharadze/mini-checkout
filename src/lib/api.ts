@@ -20,15 +20,18 @@ export function errorResponse(error: unknown): NextResponse<ApiErrorBody> {
   }
 
   if (error instanceof ZodError) {
+    const details = error.issues.map((issue) => ({
+      path: issue.path.join("."),
+      message: issue.message,
+    }));
+
+    // The pages show `message` as it is, so it has to say what to change.
     return NextResponse.json(
       {
         error: {
           code: "validation_failed",
-          message: "The request body is not valid",
-          details: error.issues.map((issue) => ({
-            path: issue.path.join("."),
-            message: issue.message,
-          })),
+          message: details.map((issue) => issue.message).join(". "),
+          details,
         },
       },
       { status: 422 },

@@ -193,7 +193,7 @@ async function explainFailedReservation(tx: Tx, productId: string, requested: nu
   });
 
   if (!product) return new NotFoundError("Product");
-  if (!product.active) return new ProductUnavailableError(productId);
+  if (!product.active) return new ProductUnavailableError(product.id, product.name);
   return new OutOfStockError(product.id, product.name, requested, product.stock);
 }
 

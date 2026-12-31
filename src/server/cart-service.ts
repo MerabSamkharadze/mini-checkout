@@ -108,7 +108,7 @@ export async function addItem(cartId: string, productId: string, quantity: numbe
     });
 
     if (!product) throw new NotFoundError("Product");
-    if (!product.active) throw new ProductUnavailableError(productId);
+    if (!product.active) throw new ProductUnavailableError(product.id, product.name);
 
     // Checking the result afterwards is safe: throwing rolls the increment back.
     const line = await tx.cartItem.upsert({
@@ -144,7 +144,7 @@ export async function setItemQuantity(
     });
 
     if (!line) throw new NotFoundError("Cart item");
-    if (!line.product.active) throw new ProductUnavailableError(productId);
+    if (!line.product.active) throw new ProductUnavailableError(line.product.id, line.product.name);
 
     if (quantity > line.product.stock) {
       throw new OutOfStockError(line.product.id, line.product.name, quantity, line.product.stock);

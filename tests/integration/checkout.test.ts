@@ -6,7 +6,6 @@ import {
   EmptyCartError,
   InvalidStatusTransitionError,
   OutOfStockError,
-  ProductUnavailableError,
 } from "@/server/errors";
 
 const EMAIL = "buyer@example.com";
@@ -84,15 +83,21 @@ describe("placeOrder", () => {
     expect(await prisma.order.count()).toBe(0);
   });
 
-  it("refuses a product withdrawn from sale while it sat in the cart", async () => {
-    const product = await createProduct();
-    const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
+  it("refuses a product withdrawn from sale while it sat in the cart, and names it", async () => {
+    const withdrawn = await createProduct({ name: "Espresso Scale" });
+    const other = await createProduct();
+    const cartId = await createCart([
+      { productId: withdrawn.id, quantity: 1 },
+      { productId: other.id, quantity: 1 },
+    ]);
 
-    await prisma.product.update({ where: { id: product.id }, data: { active: false } });
+    await prisma.product.update({ where: { id: withdrawn.id }, data: { active: false } });
 
-    await expect(placeOrder({ cartId, email: EMAIL })).rejects.toBeInstanceOf(
-      ProductUnavailableError,
-    );
+    await expect(placeOrder({ cartId, email: EMAIL })).rejects.toMatchObject({
+      status: 409,
+      code: "product_unavailable",
+      message: "Espresso Scale is no longer available for sale",
+    });
   });
 
   it("rolls back the stock it had already taken when a later line fails", async () => {

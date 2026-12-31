@@ -61,6 +61,8 @@ describe("cart API", () => {
       "productId",
       "quantity",
     ]);
+    // The pages show nothing but the message, so it repeats what the details say.
+    for (const { message } of error.details) expect(error.message).toContain(message);
   });
 
   it("treats a body that is not JSON as invalid, not as a crash", async () => {
@@ -126,6 +128,19 @@ describe("orders API", () => {
 
     expect(response.status).toBe(409);
     expect((await response.json()).error.code).toBe("cart_empty");
+  });
+
+  it("says in words which email it wants, and takes one whose domain is not in Latin letters", async () => {
+    const product = await createProduct();
+    await postItem(request("POST", { productId: product.id }));
+
+    const typo = await postOrder(request("POST", { email: "me@gmail" }));
+    expect(typo.status).toBe(422);
+    expect((await typo.json()).error.message).toBe("Enter an email address like you@example.com");
+
+    // What a browser makes of an address at მაგალითი.გე before it sends the form.
+    const georgian = await postOrder(request("POST", { email: "me@xn--lodafveble.xn--node" }));
+    expect(georgian.status).toBe(201);
   });
 
   it("refuses text the database cannot store instead of failing on it", async () => {
