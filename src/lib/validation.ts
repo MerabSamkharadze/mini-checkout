@@ -13,9 +13,13 @@ const storableText = z
   .string()
   .refine((text) => !text.includes("\0"), "Text must not contain a NUL character");
 
+/** Chosen by the client, which repeats it when it has to send the same request again. */
+const idempotencyKey = storableText.trim().min(8).max(128).optional();
+
 export const addItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: z.number().int().min(1).max(MAX_LINE_QUANTITY).default(1),
+  idempotencyKey,
 });
 
 export const setQuantitySchema = z.object({
@@ -25,7 +29,7 @@ export const setQuantitySchema = z.object({
 
 export const placeOrderSchema = z.object({
   email: z.string().regex(EMAIL, "Enter an email address like you@example.com").max(254),
-  idempotencyKey: storableText.trim().min(8).max(128).optional(),
+  idempotencyKey,
 });
 
 export const updateOrderSchema = z.object({

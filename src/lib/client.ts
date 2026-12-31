@@ -42,10 +42,10 @@ async function cartRequest<T>(url: string, init: RequestInit): Promise<T> {
   return navigator.locks.request("cart", () => apiRequest<T>(url, init));
 }
 
-export function addToCart(productId: string, quantity = 1) {
+export function addToCart(productId: string, idempotencyKey: string) {
   return cartRequest<{ cart: CartView }>("/api/cart/items", {
     method: "POST",
-    body: JSON.stringify({ productId, quantity }),
+    body: JSON.stringify({ productId, idempotencyKey }),
   });
 }
 

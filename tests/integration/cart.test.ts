@@ -132,4 +132,15 @@ describe("cart", () => {
     const cart = await getCartView(cartId);
     expect(cart.items[0]).toMatchObject({ quantity: 5, availableStock: 2 });
   });
+
+  it("counts every press once, even if its add is sent twice", async () => {
+    const product = await createProduct({ stock: 5 });
+    const cartId = await getOrCreateCartId(null);
+
+    for (const press of [1, 2]) {
+      await addItem(cartId, product.id, 1, `press-${press}`);
+      const cart = await addItem(cartId, product.id, 1, `press-${press}`);
+      expect(cart.items[0].quantity).toBe(press);
+    }
+  });
 });

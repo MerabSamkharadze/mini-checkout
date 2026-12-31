@@ -100,10 +100,27 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
  * keeps stock correct — only the atomic reservation inside `placeOrder` can do
  * that, because anything checked before a transaction can be stale by the time
  * the order is written.
+ *
+ * With an idempotency key, an add that is sent again because its answer was lost
+ * counts once. The line remembers only the latest key, and that is enough: a
+ * customer repeats the add they have just made, not an older one.
  */
-export async function addItem(cartId: string, productId: string, quantity: number): Promise<CartView> {
+export async function addItem(
+  cartId: string,
+  productId: string,
+  quantity: number,
+  idempotencyKey?: string,
+): Promise<CartView> {
   await prisma.$transaction(async (tx) => {
     await lockOpenCart(tx, cartId);
+
+    if (idempotencyKey) {
+      const repeated = await tx.cartItem.findFirst({
+        where: { cartId, productId, lastAddKey: idempotencyKey },
+        select: { id: true },
+      });
+      if (repeated) return;
+    }
 
     const product = await tx.product.findUnique({
       where: { id: productId },
@@ -116,8 +133,8 @@ export async function addItem(cartId: string, productId: string, quantity: numbe
     // Checking the result afterwards is safe: throwing rolls the increment back.
     const line = await tx.cartItem.upsert({
       where: { cartId_productId: { cartId, productId } },
-      create: { cartId, productId, quantity },
-      update: { quantity: { increment: quantity } },
+      create: { cartId, productId, quantity, lastAddKey: idempotencyKey },
+      update: { quantity: { increment: quantity }, lastAddKey: idempotencyKey },
       select: { quantity: true },
     });
 

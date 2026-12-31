@@ -39,10 +39,14 @@ async function fillCart(page: Page, productName: string, quantity: number) {
   await page.getByLabel("Email for the receipt").fill("buyer@example.com");
 }
 
-/** The next checkout reaches the server, but its answer does not reach the page. */
-async function loseNextAnswer(page: Page, deliver = (route: Route) => route.abort()) {
+/** The next POST to this path reaches the server, but its answer does not reach the page. */
+async function loseNextAnswer(
+  page: Page,
+  path: string,
+  deliver = (route: Route) => route.abort(),
+) {
   await page.route(
-    "**/api/orders",
+    `**${path}`,
     async (route) => {
       // Not `route.fetch()`: it would hand the answer's cookies to the browser.
       const cookies = await page.context().cookies();
@@ -123,6 +127,18 @@ test("two products added at once by a new visitor share one cart", async ({ page
   await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
 });
 
+test("an add sent again after a lost answer counts once", async ({ page }) => {
+  await fillCart(page, "Ceramic Dripper", 1);
+  await page.goto("/");
+  await loseNextAnswer(page, "/api/cart/items");
+
+  await addButton(page, "Cold Brew Kit").click();
+  await expect(page.getByText("No answer from the shop")).toBeVisible();
+
+  await addButton(page, "Cold Brew Kit").click();
+  await expect(page.getByRole("link", { name: "Cart 2" })).toBeVisible();
+});
+
 test("an email that cannot be right is refused in words", async ({ page }) => {
   await fillCart(page, "Ceramic Dripper", 1);
   await page.getByLabel("Email for the receipt").fill("me@gmail");
@@ -176,7 +192,7 @@ for (const [loss, deliver] of [
 ] as const) {
   test(`trying again after an answer that ${loss} opens the order already placed`, async ({ page }) => {
     await fillCart(page, "Travel Press", 1);
-    await loseNextAnswer(page, deliver);
+    await loseNextAnswer(page, "/api/orders", deliver);
 
     await placeOrder(page);
     await expect(page.getByText("No answer from the shop")).toBeVisible();
@@ -188,7 +204,7 @@ for (const [loss, deliver] of [
 
 test("reloading after a lost answer shows the order, not an empty cart", async ({ page }) => {
   await fillCart(page, "Travel Press", 1);
-  await loseNextAnswer(page);
+  await loseNextAnswer(page, "/api/orders");
 
   await placeOrder(page);
   await expect(page.getByText("No answer from the shop")).toBeVisible();
@@ -201,7 +217,7 @@ test("reloading after a lost answer shows the order, not an empty cart", async (
 
 test("changing the cart after a lost answer shows the order, not an empty cart", async ({ page }) => {
   await fillCart(page, "Hand Burr Grinder", 2);
-  await loseNextAnswer(page);
+  await loseNextAnswer(page, "/api/orders");
 
   await placeOrder(page);
   await expect(page.getByText("No answer from the shop")).toBeVisible();
