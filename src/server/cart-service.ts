@@ -34,41 +34,40 @@ export interface CartView {
 }
 
 /**
- * Resolve the cart for an incoming request.
- *
- * A cart id from a cookie is only honoured while that cart is still open: once
- * a cart has been turned into an order it is finished, and the next add starts a
- * fresh one. That keeps `Order.cartId` unique — a cart becomes an order exactly
- * once — without the client having to know anything about it.
- */
-export async function getOrCreateCartId(cartId?: string | null): Promise<string> {
-  if (cartId) {
-    const open = await prisma.cart.findFirst({
-      where: { id: cartId, order: { is: null } },
-      select: { id: true },
-    });
-    if (open) return open.id;
-  }
-
-  const created = await prisma.cart.create({ data: {}, select: { id: true } });
-  return created.id;
-}
-
-/**
- * Hold a cart until the transaction ends, or refuse if it is an order already.
+ * Hold a cart until the transaction ends, and say what has become of it.
  *
  * A checkout reads the cart, queues for the stock and only then writes the
  * order. A change confirmed in between would be missing from that order; a
  * removed product would even be charged. So the checkout and every change start
  * here: they take turns, and the second sees what the first has done.
  */
-export async function lockOpenCart(tx: Tx, cartId: string): Promise<void> {
-  await tx.$queryRaw`SELECT 1 FROM "Cart" WHERE "id" = ${cartId}::uuid FOR UPDATE`;
+async function lockCart(tx: Tx, cartId: string): Promise<"open" | "ordered" | "unknown"> {
+  const found = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "Cart" WHERE "id" = ${cartId}::uuid FOR UPDATE
+  `;
+  if (found.length === 0) return "unknown";
 
   // Not part of the statement above: that one took its snapshot before it
   // waited, and would miss an order written in the meantime.
   const order = await tx.order.findUnique({ where: { cartId }, select: { id: true } });
-  if (order) throw new CartAlreadyOrderedError();
+  return order ? "ordered" : "open";
+}
+
+/** Hold a cart until the transaction ends, or refuse if it is an order already. */
+export async function lockOpenCart(tx: Tx, cartId: string): Promise<void> {
+  if ((await lockCart(tx, cartId)) === "ordered") throw new CartAlreadyOrderedError();
+}
+
+/**
+ * The cart to add to: the visitor's own while it is open, or else a new one. That
+ * keeps `Order.cartId` unique — a cart becomes an order exactly once — without the
+ * client having to know anything about it.
+ */
+async function lockOrStartCart(tx: Tx, cartId: string | null): Promise<string> {
+  if (cartId && (await lockCart(tx, cartId)) === "open") return cartId;
+
+  const started = await tx.cart.create({ data: {}, select: { id: true } });
+  return started.id;
 }
 
 /** What the cart holds. A visitor who has not added anything has no cart yet: an empty one, then. */
@@ -102,6 +101,10 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
 /**
  * Add to the cart, or raise the quantity if the product is already in it.
  *
+ * Returns the id of the cart that was added to, which may be a new one. It is
+ * started in the same transaction, so a refused add leaves neither an empty cart
+ * behind nor a reason to forget the old one, which may lead to an order.
+ *
  * The stock check here is a courtesy to the customer: it fails fast instead of
  * letting them reach the checkout with an impossible basket. It is NOT what
  * keeps stock correct — only the atomic reservation inside `placeOrder` can do
@@ -113,20 +116,20 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
  * customer repeats the add they have just made, not an older one.
  */
 export async function addItem(
-  cartId: string,
+  visitorsCartId: string | null,
   productId: string,
   quantity: number,
   idempotencyKey?: string,
-): Promise<CartView> {
-  await prisma.$transaction(async (tx) => {
-    await lockOpenCart(tx, cartId);
+): Promise<{ cartId: string; cart: CartView }> {
+  const cartId = await prisma.$transaction(async (tx) => {
+    const cartId = await lockOrStartCart(tx, visitorsCartId);
 
     if (idempotencyKey) {
       const repeated = await tx.cartItem.findFirst({
         where: { cartId, productId, lastAddKey: idempotencyKey },
         select: { id: true },
       });
-      if (repeated) return;
+      if (repeated) return cartId;
     }
 
     const product = await tx.product.findUnique({
@@ -149,9 +152,11 @@ export async function addItem(
     if (line.quantity > product.stock) {
       throw new OutOfStockError(product.id, product.name, line.quantity, product.stock);
     }
+
+    return cartId;
   });
 
-  return getCartView(cartId);
+  return { cartId, cart: await getCartView(cartId) };
 }
 
 /** Set an exact quantity. Quantity 0 removes the line. */

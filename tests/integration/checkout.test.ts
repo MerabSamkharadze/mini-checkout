@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createCart, createProduct, prisma, resetDatabase } from "../helpers/db";
-import { addItem, getCartView, getOrCreateCartId, removeItem } from "@/server/cart-service";
+import { addItem, getCartView, removeItem } from "@/server/cart-service";
 import { findReferenceByCart, placeOrder, transitionOrder } from "@/server/order-service";
 import {
   EmptyCartError,
@@ -214,13 +214,15 @@ describe("placeOrder", () => {
     expect(await prisma.order.count()).toBe(1);
   });
 
-  it("finishes the cart: the same cookie starts a new one after checkout", async () => {
+  it("finishes the cart: the next add with the same cookie starts a new one", async () => {
     const product = await createProduct();
     const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
 
     await placeOrder({ cartId, email: EMAIL });
 
-    expect(await getOrCreateCartId(cartId)).not.toBe(cartId);
+    const next = await addItem(cartId, product.id, 1);
+    expect(next.cartId).not.toBe(cartId);
+    expect(next.cart.items).toMatchObject([{ quantity: 1 }]);
   });
 
   it("can still find the order through its cart, until it is cancelled", async () => {

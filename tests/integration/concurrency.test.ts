@@ -10,7 +10,6 @@ import {
 import {
   addItem,
   countCartItems,
-  getOrCreateCartId,
   removeItem,
   setItemQuantity,
 } from "@/server/cart-service";
@@ -131,7 +130,7 @@ describe("concurrent retries", () => {
 describe("concurrent cart changes", () => {
   it("counts every one of five simultaneous adds of the same product", async () => {
     const product = await createProduct({ stock: 10 });
-    const cartId = await getOrCreateCartId(null);
+    const cartId = await createCart();
 
     await Promise.all(Array.from({ length: 5 }, () => addItem(cartId, product.id, 1)));
 
@@ -140,7 +139,7 @@ describe("concurrent cart changes", () => {
 
   it("does not let simultaneous adds together exceed the stock on hand", async () => {
     const product = await createProduct({ stock: 3 });
-    const cartId = await getOrCreateCartId(null);
+    const cartId = await createCart();
 
     const results = await Promise.allSettled(
       Array.from({ length: 5 }, () => addItem(cartId, product.id, 1)),
@@ -154,11 +153,9 @@ describe("concurrent cart changes", () => {
 });
 
 describe("a cart changed during its own checkout", () => {
-  it.each([
-    ["an add", (cartId: string, productId: string) => addItem(cartId, productId, 1)],
-    ["a new quantity", (cartId: string, productId: string) => setItemQuantity(cartId, productId, 5)],
-    ["a removal", (cartId: string, productId: string) => removeItem(cartId, productId)],
-  ])("refuses %s that the order can no longer reflect", async (_name, changeCart) => {
+  async function changeDuringCheckout<Result>(
+    changeCart: (cartId: string, productId: string) => Promise<Result>,
+  ) {
     const popular = await createProduct();
     const other = await createProduct();
     const cartId = await createCart([
@@ -182,10 +179,30 @@ describe("a cart changed during its own checkout", () => {
     const change = changeCart(cartId, other.id);
     await Promise.race([change, waitForBlockedSessions(2)]);
     queue.left.resolve();
+    await anotherBuyer;
+
+    // Whatever becomes of the change, the order holds what the cart held before it.
+    expect((await checkout).items.map((item) => item.quantity)).toEqual([1, 1]);
+    return { cartId, change };
+  }
+
+  it.each([
+    ["a new quantity", (cartId: string, productId: string) => setItemQuantity(cartId, productId, 5)],
+    ["a removal", (cartId: string, productId: string) => removeItem(cartId, productId)],
+  ])("refuses %s that the order can no longer reflect", async (_name, changeCart) => {
+    const { change } = await changeDuringCheckout(changeCart);
 
     await expect(change).rejects.toMatchObject({ status: 409, code: "cart_already_ordered" });
-    expect((await checkout).items.map((item) => item.quantity)).toEqual([1, 1]);
-    await anotherBuyer;
+  });
+
+  it("starts the next cart with an add that comes too late for the order", async () => {
+    const { cartId, change } = await changeDuringCheckout((cartId, productId) =>
+      addItem(cartId, productId, 1),
+    );
+
+    const next = await change;
+    expect(next.cartId).not.toBe(cartId);
+    expect(next.cart.items).toMatchObject([{ quantity: 1 }]);
   });
 });
 

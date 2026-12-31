@@ -109,12 +109,17 @@ describe("orders API", () => {
     expect((await repeated.json()).order.reference).toBe((await placed.json()).order.reference);
   });
 
-  it("keeps the cookie, which leads from the cart to its order, until the next add", async () => {
+  it("keeps the cookie, which leads from the cart to its order, until the next add works", async () => {
     const product = await createProduct({ stock: 5 });
+    const soldOut = await createProduct({ stock: 0 });
     await postItem(request("POST", { productId: product.id }));
     const cartId = jar.get(CART_COOKIE);
 
     await postOrder(request("POST", { email: EMAIL }));
+    expect(jar.get(CART_COOKIE)).toBe(cartId);
+
+    const refused = await postItem(request("POST", { productId: soldOut.id }));
+    expect(refused.status).toBe(409);
     expect(jar.get(CART_COOKIE)).toBe(cartId);
 
     const next = await postItem(request("POST", { productId: product.id }));
