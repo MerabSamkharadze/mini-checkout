@@ -20,8 +20,8 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Order {order.reference}</h1>
-          <p className="mt-1 text-sm text-muted">
-            Placed <LocalTime value={order.createdAt} format="dateTime" /> · receipt to {order.email}
+          <p className="mt-1 text-sm wrap-anywhere text-muted">
+            Placed <LocalTime value={order.createdAt} /> · receipt to {order.email}
           </p>
         </div>
         <StatusBadge status={order.status} />
@@ -54,9 +54,9 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
             {order.events.map((event) => (
               <li key={`${event.toStatus}-${event.createdAt}`} className="flex gap-3">
                 <span className="shrink-0 tabular-nums text-muted">
-                  <LocalTime value={event.createdAt} format="time" />
+                  <LocalTime value={event.createdAt} />
                 </span>
-                <span>
+                <span className="wrap-anywhere">
                   {event.fromStatus ? `${event.fromStatus} → ${event.toStatus}` : event.toStatus}
                   {event.note && <span className="text-muted"> · {event.note}</span>}
                 </span>

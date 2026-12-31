@@ -101,13 +101,25 @@ test("an order is dated by the visitor's clock, not by the server's", async ({ b
   await placeOrder(page);
   await expect(orderHeading(page)).toBeVisible();
 
-  const placed = page.getByText(/^Placed/).locator("time");
-  const moment = new Date((await placed.getAttribute("datetime"))!);
-  const visitorsTime = moment.toLocaleString("en-GB", { timeZone: timezoneId });
+  const expectVisitorsTime = async () => {
+    const times = page.locator("time");
+    await expect(times).toHaveCount(2); // when it was placed, and the first line of its history
 
-  await expect(placed).toHaveText(visitorsTime);
+    for (const time of await times.all()) {
+      const moment = new Date((await time.getAttribute("datetime"))!);
+      await expect(time).toHaveText(
+        moment.toLocaleString("en-GB", {
+          dateStyle: "medium",
+          timeStyle: "medium",
+          timeZone: timezoneId,
+        }),
+      );
+    }
+  };
+
+  await expectVisitorsTime();
   await page.reload(); // now the page arrives as HTML from the server
-  await expect(placed).toHaveText(visitorsTime);
+  await expectVisitorsTime();
 });
 
 test("two products added at once by a new visitor share one cart", async ({ page }) => {
@@ -174,6 +186,8 @@ test("every page fits a phone", async ({ page }) => {
   await fillCart(page, "Hand Burr Grinder", 2);
   expect(await overflow()).toBe(0);
 
+  // The order page repeats the email, and there is no space in it to break the line at.
+  await page.getByLabel("Email for the receipt").fill(`${"long".repeat(15)}@example.com`);
   await placeOrder(page);
   await expect(orderHeading(page)).toBeVisible();
   expect(await overflow()).toBe(0);
