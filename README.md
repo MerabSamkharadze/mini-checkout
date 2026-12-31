@@ -35,7 +35,7 @@ double-clicks "Place order". All three are handled, and all three have tests.
 | Order statuses | `OrderStatus` with a transition graph in `src/domain/order-status.ts`, plus an append-only `OrderEvent` history |
 | Concurrent purchases | Row-level reservation in one statement, deterministic lock order, a cart that is locked while it is checked out, compare-and-set on status changes — `tests/integration/concurrency.test.ts` |
 | Database transactions | Checkout, every cart change and every status change run inside `prisma.$transaction` |
-| Server-side price validation | The client never sends a price; prices come back from the `RETURNING` clause of the statement that reserves the stock |
+| Server-side price validation | The client never sends a price; prices come back from the `RETURNING` clause of the statement that reserves the stock. If the total is no longer the one the page showed, nothing is ordered |
 
 ---
 
@@ -65,11 +65,11 @@ and run `npm run setup`.
 ### Tests
 
 ```bash
-npm test                              # 74 tests: unit + integration against the test database
+npm test                              # 96 tests: unit + integration against the test database
 npm run test:watch
 
 npx playwright install chromium       # once
-npm run build && npm run test:e2e     # 7 scenarios in a real browser, on the production build
+npm run build && npm run test:e2e     # 16 scenarios in a real browser, on the production build
 ```
 
 Both suites apply the migrations themselves before the first test, so they
@@ -88,11 +88,12 @@ The seed data is uneven on purpose:
 
 - **Travel Press** has exactly **one** unit — add it to the cart in two browsers
   (or a normal and a private window: a cart is a cookie), and order from both.
-  One gets an order, the other a 409 with the sentence *"Only 0 × Travel Press
-  left in stock"*.
+  One gets an order, the other a 409 with the sentence *"Travel Press is sold
+  out"*.
 - **Limited Edition Tamper** is sold out; its button is disabled.
-- Change a product's price in `npm run db:studio` while it sits in a cart, then
-  check out: the order is written at the new price, and the cart preview said so.
+- Open the cart, change the product's price in `npm run db:studio`, then place the
+  order: it is refused with the new total, and goes through once you place it
+  again. A change to the cart in another tab does the same.
 - An order page offers exactly the status changes the lifecycle allows.
   Cancelling puts the stock back.
 
@@ -111,6 +112,8 @@ src/
 │                           all through one hook (use-mutation.ts)
 ├─ domain/                  pure logic. No database, no request, no clock
 │  ├─ cart.ts               how much of one product a cart may hold
+│  ├─ catalogue.ts          what the shop opens with; the seed writes it
+│  ├─ demo.ts               how long the public demo keeps an order
 │  ├─ money.ts              integer minor units
 │  ├─ pricing.ts            subtotal / shipping / VAT / total
 │  ├─ order-status.ts       the lifecycle as data
@@ -120,6 +123,7 @@ src/
 │  ├─ product-service.ts
 │  ├─ cart-service.ts
 │  ├─ order-service.ts      checkout and status transitions
+│  ├─ demo-service.ts       the public demo forgets old orders and refills the shelf
 │  └─ errors.ts             every failure the API reports deliberately
 └─ lib/                     edge helpers: validation, cookies, fetch wrapper
 ```
@@ -173,6 +177,11 @@ refused with a 409. Whether the cart has become an order is checked in a stateme
 of its own, after the lock: under READ COMMITTED the locking statement took its
 snapshot before it waited, and would miss the very order it was waiting for.
 
+**Cart requests take turns in the browser too**, in all of its tabs together
+(`navigator.locks`). The first add is answered with the cookie that names the cart.
+A second one sent before that answer would start another cart, and the browser
+would keep only one of the two: two quick clicks, one product.
+
 **Products are locked in a deterministic order** — cart lines are reserved sorted by
 product id — so two carts holding the same two products queue behind each other
 instead of deadlocking. `tests/integration/concurrency.test.ts` fires twelve
@@ -186,10 +195,12 @@ against the production build: a thousand checkouts of one product at once end as
 thousand orders, or as five orders and 995 refusals when five units exist.
 
 **The price comes from the row that was just locked**, via that statement's
-`RETURNING` clause. The client sends product ids and quantities and nothing
-else; a price read earlier in the request is not used, because it can be stale.
-A price change between "add to cart" and "place order" therefore lands on the
-order, and the cart page says as much.
+`RETURNING` clause. The client sends product ids and quantities, never a price;
+one read earlier in the request is not used either, because it can be stale. The
+page does send the total it showed, but only to have it compared. After a new
+price, or a change made in another tab, the total is a different one: the
+checkout is refused with a 409, the page shows the new total, and nobody orders
+at one they have not seen.
 
 **Order lines are a snapshot.** `OrderItem` stores the product's name, slug and
 unit price as they were. Renaming or repricing a product later does not rewrite
@@ -203,21 +214,25 @@ then finds the cart already ordered, and before reporting that it looks for the
 order its twin created. Clients choose their own keys, so a key alone proves
 nothing: with a different email it is refused with a 422, never answered with
 somebody else's order. A client that sends no key at all still cannot order one
-cart twice.
+cart twice. An add carries a key for the same reason: the cart line remembers the
+latest one, so an add that is sent again counts once.
 
-**A lost answer still leads to the order.** If the answer to a checkout never
-arrives, the cookie still names the cart, and `Order.cartId` leads from it to the
-order. Trying again opens that order. After a reload, or an attempt to change the
-cart, the cart page says the order went through and links to it, instead of
-claiming the cart is empty.
+**A lost answer still leads to the order.** The cookie goes on naming the cart until
+the next add, and `Order.cartId` leads from it to the order. If the answer to a
+checkout never arrives, trying again opens that order. After a reload, even one
+that comes before the order page has opened, or an attempt to change the cart, the
+cart page says the order went through and links to it, instead of claiming the cart
+is empty. Only a customer who starts over from the catalogue is not told; that
+takes the confirmation email a real shop sends.
 
 **The status graph is data, and changes are compare-and-set.** Transitions live
-in one map; the update carries `WHERE status = <the status we read>`, so two
-cancellations arriving together cannot both succeed and stock is never returned
-twice. Cancelling an order that still holds stock puts every line back inside
-the same transaction, and every change appends an `OrderEvent` — the history is
-append-only, so "when was this paid?" does not depend on trusting one mutable
-column.
+in one map; the update carries `WHERE status = <the status we read>`, so of two
+cancellations arriving together only one returns the stock. Cancelling an order
+that still holds stock puts every line back inside the same transaction, and every
+change appends an `OrderEvent` — the history is append-only, so "when was this
+paid?" does not depend on trusting one mutable column. A step that is asked for
+again, as a payment webhook does when it missed the first answer, is answered with
+the order as it is.
 
 **Invariants are also written into the database.** Migration
 `20261223173000_invariants` adds `CHECK` constraints: stock is never negative,
@@ -228,10 +243,11 @@ the constraints mean a future endpoint, a migration script or someone with
 
 **The cart is an httpOnly cookie holding a cart id.** No accounts, no login: the
 assignment does not ask for them, and a cart id is enough to demonstrate the
-flow. The value is validated as a UUID before it reaches a query, so an edited
-cookie produces a fresh cart instead of a 500. A cart id is honoured only while
-that cart is still open — once it has become an order the next add starts a new
-one, which keeps `Order.cartId` unique without the client having to know.
+flow. It is also all it takes to use the cart, so no answer of the API repeats it.
+The value is validated as a UUID before it reaches a query, so an edited cookie is
+ignored instead of ending in a 500. A cart id is honoured only while that cart is
+still open — once it has become an order the next add starts a new one, which
+keeps `Order.cartId` unique without the client having to know.
 In production this cookie would be signed and, once there are accounts, carts
 would belong to users.
 
@@ -241,6 +257,11 @@ from a cookie and an order page must never show a stale status, so there is
 nothing here worth caching and plenty worth getting right. The catalogue waits for
 `connection()` before it queries, so `next build` never needs a database.
 
+**An order is dated by the visitor's clock.** Only the browser knows their time
+zone, so the server sends UTC and says so, and the browser puts its own time in
+that place. Formatted on the server alone, the time would be right only for people
+who live where the server does.
+
 **Validation at the edge, with Zod.** Every request body is parsed before it
 reaches a service, and every deliberate failure is an `AppError` carrying its own
 code and HTTP status. Anything else is a bug: it is logged on the server and
@@ -248,7 +269,7 @@ becomes a 500 that says nothing about the internals.
 
 ### Tests
 
-74 tests — unit tests for the pure domain (pricing, rounding, the status graph,
+96 tests — unit tests for the pure domain (pricing, rounding, the status graph,
 references) and integration tests that run against a real PostgreSQL, because
 the parts worth testing here *are* the database's behaviour: row locking,
 rollback, unique constraints. The route handlers are tested on top of the same
@@ -263,10 +284,11 @@ adds to one cart, a cart changed during its own checkout, two cancellations of o
 order. Take away the conditional `UPDATE`, the cart lock, the lock order or the
 compare-and-set, and at least one of them fails.
 
-Seven Playwright scenarios cover what only a browser can show: the whole purchase,
-two customers after the last unit, a lost answer followed by a retry, a reload or
-a change to the cart, a cart that stock has fallen below, and every page on a
-phone.
+Sixteen Playwright scenarios cover what only a browser can show: the whole
+purchase, the same on the demo without typing anything, an order dated by the
+visitor's clock, two products added at once, a cart changed in another tab, two
+customers after the last unit, a lost answer followed by a retry, a reload or a
+change to the cart, a cart that stock has fallen below, and every page on a phone.
 
 ---
 
@@ -278,18 +300,18 @@ All responses are JSON. The cart is identified by the `cart_id` cookie, so
 | Method | Path | Body | Returns |
 | --- | --- | --- | --- |
 | `GET` | `/api/products` | — | `{ products }` |
-| `GET` | `/api/cart` | — | `{ cart }` (creates one if needed) |
-| `POST` | `/api/cart/items` | `{ productId, quantity? }` | `201 { cart }` |
+| `GET` | `/api/cart` | — | `{ cart }`, an empty one before the first add |
+| `POST` | `/api/cart/items` | `{ productId, quantity?, idempotencyKey? }` | `201 { cart }` |
 | `PATCH` | `/api/cart/items/:productId` | `{ quantity }` (0 removes) | `{ cart }` |
 | `DELETE` | `/api/cart/items/:productId` | — | `{ cart }` |
-| `POST` | `/api/orders` | `{ email, idempotencyKey? }` | `201 { order }`, or `200` replaying a known key |
+| `POST` | `/api/orders` | `{ email, idempotencyKey?, expectedTotalCents? }` | `201 { order }`, or `200` replaying a known key |
 | `GET` | `/api/orders/:reference` | — | `{ order }` |
 | `PATCH` | `/api/orders/:reference` | `{ status, note? }` | `{ order }` |
 
 Failures come back as `{ "error": { "code", "message", "details?" } }` with
-`404` (no such product, cart line or order), `409` (`out_of_stock`, `cart_empty`,
-`cart_already_ordered`, `invalid_status_transition`, …) or `422` (the body failed
-validation, or the idempotency key belongs to a different order).
+`404` (no such product, cart line or order), `409` (`out_of_stock`, `total_changed`,
+`cart_empty`, `cart_already_ordered`, `invalid_status_transition`, …) or `422` (the
+body failed validation, or the idempotency key belongs to a different order).
 
 ```bash
 # the catalogue
