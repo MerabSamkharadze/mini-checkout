@@ -272,14 +272,20 @@ describe("transitionOrder", () => {
     expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
   });
 
-  it("answers a step that is asked for again with the order as it is", async () => {
-    const { order, product } = await placedOrder(5, 2);
+  it("answers a step that is asked for again with the order as it is, however late", async () => {
+    const { order } = await placedOrder();
 
-    await transitionOrder(order.reference, "CANCELLED");
-    const repeated = await transitionOrder(order.reference, "CANCELLED");
+    await transitionOrder(order.reference, "PAID");
+    await transitionOrder(order.reference, "PAID");
+    await transitionOrder(order.reference, "FULFILLED");
+    const repeated = await transitionOrder(order.reference, "PAID");
 
-    expect(repeated.events.map((event) => event.toStatus)).toEqual(["PENDING", "CANCELLED"]);
-    expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
+    expect(repeated.status).toBe("FULFILLED");
+    expect(repeated.events.map((event) => event.toStatus)).toEqual([
+      "PENDING",
+      "PAID",
+      "FULFILLED",
+    ]);
   });
 
   it("keeps the stock out when an order is fulfilled", async () => {

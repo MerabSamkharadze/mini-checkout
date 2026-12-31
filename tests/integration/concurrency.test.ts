@@ -207,17 +207,17 @@ describe("a cart changed during its own checkout", () => {
 });
 
 describe("concurrent status changes", () => {
-  it("returns the stock once even if two cancellations arrive together", async () => {
+  it("returns the stock once if two cancellations arrive together, and answers both", async () => {
     const product = await createProduct({ stock: 5 });
     const cartId = await createCart([{ productId: product.id, quantity: 2 }]);
     const order = await placeOrder({ cartId, email: EMAIL });
 
-    const results = await Promise.allSettled([
+    const answers = await Promise.all([
       transitionOrder(order.reference, "CANCELLED"),
       transitionOrder(order.reference, "CANCELLED"),
     ]);
 
-    expect(results.map((result) => result.status)).toContain("fulfilled");
+    expect(answers.map((answer) => answer.status)).toEqual(["CANCELLED", "CANCELLED"]);
     expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
     expect(await prisma.orderEvent.count({ where: { toStatus: "CANCELLED" } })).toBe(1);
   });

@@ -7,7 +7,6 @@ import { canTransition, holdsStock } from "@/domain/order-status";
 import { generateOrderReference } from "@/domain/reference";
 import {
   CartChangedError,
-  ConflictError,
   EmptyCartError,
   IdempotencyKeyReusedError,
   InvalidStatusTransitionError,
@@ -211,12 +210,13 @@ async function explainFailedReservation(tx: Tx, productId: string, requested: nu
 /**
  * Move an order to a new status.
  *
- * The status is changed with a compare-and-set (`WHERE status = <expected>`):
- * of two cancellations racing only one takes effect, so stock is never returned
- * twice. Cancelling an order that still holds stock puts every line back.
+ * The order is locked first, so changes to it take turns: of two cancellations
+ * arriving together the second sees the first, and stock is never returned twice.
+ * Cancelling an order that still holds stock puts every line back.
  *
- * An order that has the status already is returned as it is. Whoever asks for a
- * step again has missed the first answer, as a payment webhook sometimes does.
+ * An order that has taken the step already is returned as it is, even if it has
+ * moved on since. Whoever asks for a step again has missed the first answer, as a
+ * payment webhook sometimes does.
  */
 export async function transitionOrder(
   reference: string,
@@ -224,27 +224,22 @@ export async function transitionOrder(
   note?: string,
 ): Promise<OrderView> {
   const orderId = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM "Order" WHERE "reference" = ${reference} FOR UPDATE`;
+
     const order = await tx.order.findUnique({
       where: { reference },
-      select: { id: true, status: true, items: { select: { productId: true, quantity: true } } },
+      select: {
+        id: true,
+        status: true,
+        items: { select: { productId: true, quantity: true } },
+        events: { select: { toStatus: true } },
+      },
     });
 
     if (!order) throw new NotFoundError("Order");
-    if (order.status === to) return order.id;
+    if (order.events.some((event) => event.toStatus === to)) return order.id;
     if (!canTransition(order.status, to)) {
       throw new InvalidStatusTransitionError(order.status, to);
-    }
-
-    const changed = await tx.order.updateMany({
-      where: { id: order.id, status: order.status },
-      data: { status: to },
-    });
-
-    if (changed.count === 0) {
-      throw new ConflictError(
-        "order_changed_concurrently",
-        "This order was changed by another request; reload and try again",
-      );
     }
 
     if (to === "CANCELLED" && holdsStock(order.status)) {
@@ -256,8 +251,12 @@ export async function transitionOrder(
       }
     }
 
-    await tx.orderEvent.create({
-      data: { orderId: order.id, fromStatus: order.status, toStatus: to, note: note ?? null },
+    await tx.order.update({
+      where: { id: order.id },
+      data: {
+        status: to,
+        events: { create: { fromStatus: order.status, toStatus: to, note } },
+      },
     });
 
     return order.id;
