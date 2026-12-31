@@ -10,8 +10,8 @@ import { EmptyCartError } from "@/server/errors";
  *
  * The body carries an email address and, optionally, an idempotency key — never
  * prices, never quantities: those come from the cart row and from the product
- * rows the transaction locks. The total the customer was shown may come along,
- * but only to be compared: if it is no longer right, nothing is ordered.
+ * rows the transaction locks. The version of the cart the customer was shown may
+ * come along, but only to be compared: if the cart has changed, nothing is ordered.
  *
  * A known idempotency key is answered before anything else is even looked at,
  * so a retry returns the original order (200) whatever has happened to the cart

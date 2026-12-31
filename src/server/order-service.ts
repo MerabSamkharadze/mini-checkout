@@ -1,10 +1,12 @@
 import { Prisma, type OrderStatus } from "@/generated/prisma/client";
 import { lockOpenCart } from "./cart-service";
 import { prisma, type Tx } from "./db";
+import { calculateCartVersion } from "@/domain/cart-version";
 import { calculateTotals } from "@/domain/pricing";
 import { canTransition, holdsStock } from "@/domain/order-status";
 import { generateOrderReference } from "@/domain/reference";
 import {
+  CartChangedError,
   ConflictError,
   EmptyCartError,
   IdempotencyKeyReusedError,
@@ -12,7 +14,6 @@ import {
   NotFoundError,
   OutOfStockError,
   ProductUnavailableError,
-  TotalChangedError,
 } from "./errors";
 
 export interface OrderItemView {
@@ -46,13 +47,17 @@ export interface OrderView {
   events: OrderEventView[];
 }
 
-interface PlaceOrderInput {
-  cartId: string;
+/** What the client sends to order the cart that its cookie names. */
+interface Checkout {
   email: string;
   /** Optional client-supplied key that makes a retried checkout return the first order. */
   idempotencyKey?: string;
-  /** The total the customer has seen: a checkout that comes to another one is refused. */
-  expectedTotalCents?: number;
+  /** The version of the cart that the customer has seen: no other one is ordered. */
+  cartVersion?: string;
+}
+
+interface PlaceOrderInput extends Checkout {
+  cartId: string;
 }
 
 /** Row shape returned by the stock reservation statement below. */
@@ -148,14 +153,16 @@ async function createOrderInTransaction(tx: Tx, input: PlaceOrderInput): Promise
     reserved.push({ ...rows[0], quantity: item.quantity });
   }
 
-  const totals = calculateTotals(
-    reserved.map((line) => ({ unitPriceCents: line.priceCents, quantity: line.quantity })),
-  );
+  const lines = reserved.map((line) => ({
+    productId: line.id,
+    unitPriceCents: line.priceCents,
+    quantity: line.quantity,
+  }));
+  const totals = calculateTotals(lines);
 
   // A new price, or a change made in another tab. Throwing puts the stock back.
-  if (input.expectedTotalCents !== undefined && input.expectedTotalCents !== totals.totalCents) {
-    throw new TotalChangedError(input.expectedTotalCents, totals);
-  }
+  const version = calculateCartVersion(lines, totals.totalCents);
+  if (!hasSeen(input, version)) throw new CartChangedError(totals);
 
   const order = await tx.order.create({
     data: {
@@ -344,6 +351,11 @@ export async function findReplay(
   if (!order) return null;
   if (order.email !== email) throw new IdempotencyKeyReusedError();
   return toOrderView(order);
+}
+
+/** Whether the customer has seen this version of the cart. A client need not say. */
+function hasSeen({ cartVersion }: Checkout, version: string): boolean {
+  return cartVersion === undefined || cartVersion === version;
 }
 
 /**

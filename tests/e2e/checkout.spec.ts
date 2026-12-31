@@ -165,7 +165,7 @@ test("a cart changed in another tab is shown before it is ordered", async ({ pag
   await expect(anotherTab.getByRole("link", { name: "Cart 2" })).toBeVisible();
 
   await placeOrder(page);
-  await expect(page.getByText("The total is now $166.38")).toBeVisible();
+  await expect(page.getByText("Your cart has changed and now comes to $166.38")).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove Gooseneck Kettle" })).toBeVisible();
 
   await placeOrder(page);

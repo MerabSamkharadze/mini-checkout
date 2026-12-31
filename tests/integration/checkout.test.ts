@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createCart, createProduct, prisma, resetDatabase } from "../helpers/db";
-import { getCartView, getOrCreateCartId } from "@/server/cart-service";
+import { addItem, getCartView, getOrCreateCartId, removeItem } from "@/server/cart-service";
 import { findReferenceByCart, placeOrder, transitionOrder } from "@/server/order-service";
 import {
   EmptyCartError,
@@ -11,6 +11,11 @@ import {
 const EMAIL = "buyer@example.com";
 
 beforeEach(resetDatabase);
+
+/** What the cart page sends for the cart as it shows it now. */
+async function checkoutAsSeen(cartId: string) {
+  return { cartId, email: EMAIL, cartVersion: (await getCartView(cartId)).version };
+}
 
 describe("placeOrder", () => {
   it("writes the order, its lines and its first event, and empties the cart", async () => {
@@ -66,22 +71,36 @@ describe("placeOrder", () => {
     expect(order.subtotalCents).toBe(3000);
   });
 
-  it("orders nothing at a total the customer has not seen, until they have seen it", async () => {
+  it.each([
+    [
+      "a new price",
+      (cartId: string, productId: string) =>
+        prisma.product.update({ where: { id: productId }, data: { priceCents: 1500 } }),
+    ],
+    [
+      "another product for the same money",
+      async (cartId: string, productId: string) => {
+        await removeItem(cartId, productId);
+        await addItem(cartId, (await createProduct({ priceCents: 1000 })).id, 2);
+      },
+    ],
+    [
+      "a product that is given away",
+      async (cartId: string) => addItem(cartId, (await createProduct({ priceCents: 0 })).id, 1),
+    ],
+  ])("orders nothing after %s, until the customer has seen it", async (_name, change) => {
     const product = await createProduct({ priceCents: 1000, stock: 5 });
     const cartId = await createCart([{ productId: product.id, quantity: 2 }]);
-    const checkoutAsShown = async () => {
-      const { totals } = await getCartView(cartId);
-      return { cartId, email: EMAIL, expectedTotalCents: totals.totalCents };
-    };
 
-    const stale = await checkoutAsShown();
-    await prisma.product.update({ where: { id: product.id }, data: { priceCents: 1500 } });
+    const stale = await checkoutAsSeen(cartId);
+    await change(cartId, product.id);
 
-    await expect(placeOrder(stale)).rejects.toMatchObject({ status: 409, code: "total_changed" });
+    await expect(placeOrder(stale)).rejects.toMatchObject({ status: 409, code: "cart_changed" });
     expect(await prisma.order.count()).toBe(0);
     expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
 
-    expect((await placeOrder(await checkoutAsShown())).subtotalCents).toBe(3000);
+    await placeOrder(await checkoutAsSeen(cartId));
+    expect(await prisma.order.count()).toBe(1);
   });
 
   it("refuses an empty cart", async () => {

@@ -80,13 +80,13 @@ export class CartAlreadyOrderedError extends ConflictError {
   }
 }
 
-/** The customer agreed to another total, so they get to see this one before anything is ordered. */
-export class TotalChangedError extends ConflictError {
-  constructor(expectedTotalCents: number, { totalCents, currency }: Totals) {
+/** The customer has seen another cart, so they get to see this one before anything is ordered. */
+export class CartChangedError extends ConflictError {
+  constructor({ totalCents, currency }: Totals) {
     super(
-      "total_changed",
-      `The total is now ${formatMoney(totalCents, currency)}: check the cart and order again`,
-      { expectedTotalCents, totalCents },
+      "cart_changed",
+      `Your cart has changed and now comes to ${formatMoney(totalCents, currency)}: check it and order again`,
+      { totalCents },
     );
   }
 }

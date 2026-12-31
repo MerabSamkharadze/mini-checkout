@@ -43,8 +43,8 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
     const placed = await mutation.run(async () => {
       const { order } = await placeOrder({
         email,
+        cartVersion: cart.version,
         idempotencyKey: idempotencyKey(),
-        expectedTotalCents: cart.totals.totalCents,
       });
       router.push(`/orders/${order.reference}`);
     });
@@ -121,8 +121,8 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
         <ErrorMessage message={mutation.error} />
 
         <p className="mt-3 text-xs text-muted">
-          The server works out the total again when you order. If it is no longer this one, nothing
-          is ordered until you have seen the new one.
+          The server checks the cart again when you order. If anything in it has changed, nothing is
+          ordered until you have seen it.
         </p>
       </form>
     </div>

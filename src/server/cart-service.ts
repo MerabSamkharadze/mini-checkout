@@ -1,5 +1,6 @@
 import { prisma, type Tx } from "./db";
 import { MAX_LINE_QUANTITY } from "@/domain/cart";
+import { calculateCartVersion } from "@/domain/cart-version";
 import { calculateTotals, lineTotalCents, type Totals } from "@/domain/pricing";
 import {
   CartAlreadyOrderedError,
@@ -28,6 +29,8 @@ export interface CartLineView {
 export interface CartView {
   items: CartLineView[];
   totals: Totals;
+  /** Goes back to the server with the checkout, which orders this cart and no other. */
+  version: string;
 }
 
 /**
@@ -92,7 +95,8 @@ export async function getCartView(cartId: string | null): Promise<CartView> {
     availableStock: item.product.active ? item.product.stock : 0,
   }));
 
-  return { items: lines, totals: calculateTotals(lines) };
+  const totals = calculateTotals(lines);
+  return { items: lines, totals, version: calculateCartVersion(lines, totals.totalCents) };
 }
 
 /**
