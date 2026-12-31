@@ -237,6 +237,26 @@ for (const [loss, deliver] of [
   });
 }
 
+test("a new cart is not answered with the order of the last one", async ({ page }) => {
+  await fillCart(page, "Ceramic Dripper", 1);
+  await loseNextAnswer(page, "/api/orders");
+  await placeOrder(page);
+  await expect(page.getByText("No answer from the shop")).toBeVisible();
+
+  const anotherTab = await page.context().newPage();
+  await anotherTab.goto("/");
+  await addButton(anotherTab, "Gooseneck Kettle").click();
+  await expect(anotherTab.getByRole("link", { name: "Cart 1" })).toBeVisible();
+
+  // Any change brings the page up to date: it shows the new cart from now on.
+  await page.getByRole("button", { name: "Remove Ceramic Dripper" }).click();
+  await expect(page.getByRole("button", { name: "Remove Gooseneck Kettle" })).toBeVisible();
+
+  await placeOrder(page);
+  await expect(orderHeading(page)).toBeVisible();
+  await expect(page.getByText("Gooseneck Kettle")).toBeVisible();
+});
+
 test("reloading after a lost answer shows the order, not an empty cart", async ({ page }) => {
   await fillCart(page, "Travel Press", 1);
   await loseNextAnswer(page, "/api/orders");

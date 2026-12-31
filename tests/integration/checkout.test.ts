@@ -153,16 +153,22 @@ describe("placeOrder", () => {
     expect(await prisma.cartItem.count({ where: { cartId } })).toBe(2);
   });
 
-  it("returns the first order when the same idempotency key is sent again", async () => {
-    const product = await createProduct({ stock: 10 });
-    const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
+  it("returns the first order when the same request is sent again", async () => {
+    // Listed kettle first by the cart and the order; the checkout takes them by id, press first.
+    const press = await createProduct({ name: "Travel Press", stock: 10 });
+    const kettle = await createProduct({ name: "Gooseneck Kettle", stock: 10 });
+    const cartId = await createCart([
+      { productId: kettle.id, quantity: 1 },
+      { productId: press.id, quantity: 1 },
+    ]);
+    const checkout = { ...(await checkoutAsSeen(cartId)), idempotencyKey: "retry-me-please" };
 
-    const first = await placeOrder({ cartId, email: EMAIL, idempotencyKey: "retry-me-please" });
-    const second = await placeOrder({ cartId, email: EMAIL, idempotencyKey: "retry-me-please" });
+    const first = await placeOrder(checkout);
+    const second = await placeOrder(checkout);
 
     expect(second.reference).toBe(first.reference);
     expect(await prisma.order.count()).toBe(1);
-    expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(9);
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: press.id } })).stock).toBe(9);
   });
 
   it("creates one order when two requests race with the same idempotency key", async () => {
@@ -188,6 +194,22 @@ describe("placeOrder", () => {
 
     await expect(
       placeOrder({ cartId: mine, email: "other@example.com", idempotencyKey: "a-guessable-key" }),
+    ).rejects.toMatchObject({ status: 422, code: "idempotency_key_reused" });
+    expect(await prisma.order.count()).toBe(1);
+  });
+
+  it("refuses an idempotency key that comes back with another cart", async () => {
+    const product = await createProduct({ stock: 10 });
+    const cartIds = [
+      await createCart([{ productId: product.id, quantity: 1 }]),
+      await createCart([{ productId: product.id, quantity: 2 }]),
+    ];
+    const [first, second] = await Promise.all(cartIds.map(checkoutAsSeen));
+
+    await placeOrder({ ...first, idempotencyKey: "a-forgotten-key" });
+
+    await expect(
+      placeOrder({ ...second, idempotencyKey: "a-forgotten-key" }),
     ).rejects.toMatchObject({ status: 422, code: "idempotency_key_reused" });
     expect(await prisma.order.count()).toBe(1);
   });

@@ -23,7 +23,7 @@ import { EmptyCartError } from "@/server/errors";
 export const POST = route(async (request: Request) => {
   const checkout = await parseJsonBody(request, placeOrderSchema);
 
-  const replay = await findReplay(checkout.idempotencyKey, checkout.email);
+  const replay = await findReplay(checkout);
   if (replay) return NextResponse.json({ order: replay });
 
   const cartId = await readCartId();

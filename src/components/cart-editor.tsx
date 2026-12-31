@@ -7,7 +7,7 @@ import { MAX_LINE_QUANTITY } from "@/domain/cart";
 import { DEMO_COPY } from "@/domain/demo";
 import { formatMoney } from "@/domain/money";
 import { PRICING_COPY } from "@/domain/pricing";
-import { placeOrder, removeFromCart, setCartQuantity } from "@/lib/client";
+import { placeOrder, removeFromCart, setCartQuantity, type Checkout } from "@/lib/client";
 import { ErrorMessage } from "./error-message";
 import { useMutation } from "./use-mutation";
 
@@ -21,19 +21,21 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
   const { currency } = cart.totals;
 
   /**
-   * One idempotency key per checkout attempt. Sending the same request again —
-   * a double-click, a dropped connection — repeats the key, and the API answers
-   * with the order it already created. A corrected email is a different request,
-   * so it gets a key of its own. A reload forgets the key and does not need it:
+   * One idempotency key per checkout. Sending the same request again — a
+   * double-click, a dropped connection — repeats the key, and the API answers with
+   * the order it already created. Another email or another cart makes a different
+   * request, with a key of its own. A reload forgets the key and does not need it:
    * the cart page then finds the order through the cart.
    */
-  const attempt = useRef<{ email: string; key: string } | null>(null);
+  const lastCheckout = useRef<Checkout | null>(null);
 
-  function idempotencyKey(): string {
-    if (attempt.current?.email !== email) {
-      attempt.current = { email, key: crypto.randomUUID() };
-    }
-    return attempt.current.key;
+  function currentCheckout(): Checkout {
+    const last = lastCheckout.current;
+    if (last?.email === email && last.cartVersion === cart.version) return last;
+
+    const checkout = { email, cartVersion: cart.version, idempotencyKey: crypto.randomUUID() };
+    lastCheckout.current = checkout;
+    return checkout;
   }
 
   async function onPlaceOrder(event: React.FormEvent) {
@@ -41,11 +43,7 @@ export function CartEditor({ cart, demo }: { cart: CartView; demo: boolean }) {
     setIsPlacingOrder(true);
 
     const placed = await mutation.run(async () => {
-      const { order } = await placeOrder({
-        email,
-        cartVersion: cart.version,
-        idempotencyKey: idempotencyKey(),
-      });
+      const { order } = await placeOrder(currentCheckout());
       router.push(`/orders/${order.reference}`);
     });
 

@@ -98,9 +98,7 @@ interface ReservedProduct {
  *    charged is what the database holds at the moment stock is taken.
  */
 export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
-  const { email, idempotencyKey } = input;
-
-  const replay = await findReplay(idempotencyKey, email);
+  const replay = await findReplay(input);
   if (replay) return replay;
 
   // A reference collision is astronomically unlikely but the column is unique,
@@ -112,7 +110,7 @@ export async function placeOrder(input: PlaceOrderInput): Promise<OrderView> {
     } catch (error) {
       // This attempt may have lost to a twin carrying the same key. Whatever it
       // was refused for, its answer is then the order the twin created.
-      const winner = await findReplay(idempotencyKey, email);
+      const winner = await findReplay(input);
       if (winner) return winner;
 
       if (isUniqueViolation(error, "reference") && attempt < 3) continue;
@@ -338,18 +336,19 @@ export async function findReferenceByCart(cartId: string): Promise<string | null
 /**
  * The order an earlier attempt with this key already created, or null.
  *
- * Clients choose their own keys, so a key alone proves nothing: with another
- * email it is refused, never answered with somebody else's order.
+ * Clients choose their own keys, so a key alone proves nothing. With another
+ * email it is refused, never answered with somebody else's order; and so it is
+ * with another cart, whose owner would take the old order for the new one.
  */
-export async function findReplay(
-  idempotencyKey: string | undefined,
-  email: string,
-): Promise<OrderView | null> {
+export async function findReplay(checkout: Checkout): Promise<OrderView | null> {
+  const { email, idempotencyKey } = checkout;
   if (!idempotencyKey) return null;
 
   const order = await prisma.order.findUnique({ where: { idempotencyKey }, select: ORDER_SELECT });
   if (!order) return null;
-  if (order.email !== email) throw new IdempotencyKeyReusedError();
+
+  const version = calculateCartVersion(order.items, order.totalCents);
+  if (order.email !== email || !hasSeen(checkout, version)) throw new IdempotencyKeyReusedError();
   return toOrderView(order);
 }
 
