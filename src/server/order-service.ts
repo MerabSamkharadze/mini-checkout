@@ -207,8 +207,11 @@ async function explainFailedReservation(tx: Tx, productId: string, requested: nu
  * Move an order to a new status.
  *
  * The status is changed with a compare-and-set (`WHERE status = <expected>`):
- * two cancellations racing cannot both succeed, so stock is never returned
+ * of two cancellations racing only one takes effect, so stock is never returned
  * twice. Cancelling an order that still holds stock puts every line back.
+ *
+ * An order that has the status already is returned as it is. Whoever asks for a
+ * step again has missed the first answer, as a payment webhook sometimes does.
  */
 export async function transitionOrder(
   reference: string,
@@ -222,6 +225,7 @@ export async function transitionOrder(
     });
 
     if (!order) throw new NotFoundError("Order");
+    if (order.status === to) return order.id;
     if (!canTransition(order.status, to)) {
       throw new InvalidStatusTransitionError(order.status, to);
     }

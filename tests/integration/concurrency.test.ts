@@ -200,7 +200,7 @@ describe("concurrent status changes", () => {
       transitionOrder(order.reference, "CANCELLED"),
     ]);
 
-    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.map((result) => result.status)).toContain("fulfilled");
     expect((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock).toBe(5);
     expect(await prisma.orderEvent.count({ where: { toStatus: "CANCELLED" } })).toBe(1);
   });
