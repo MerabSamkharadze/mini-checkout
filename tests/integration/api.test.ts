@@ -22,6 +22,9 @@ vi.mock("next/headers", () => ({
 
 const EMAIL = "buyer@example.com";
 
+/** PostgreSQL has no way to store this character in a text column. */
+const NUL = "\0";
+
 beforeEach(async () => {
   jar.clear();
   await resetDatabase();
@@ -125,13 +128,26 @@ describe("orders API", () => {
     expect((await response.json()).error.code).toBe("cart_empty");
   });
 
+  it("refuses text the database cannot store instead of failing on it", async () => {
+    const product = await createProduct();
+    await postItem(request("POST", { productId: product.id }));
+    const checkout = { email: EMAIL, idempotencyKey: `one-attempt${NUL}` };
+    expect((await postOrder(request("POST", checkout))).status).toBe(422);
+
+    const { reference } = (await (await postOrder(request("POST", { email: EMAIL }))).json()).order;
+    const paid = { status: "PAID", note: NUL };
+    expect((await patchOrder(request("PATCH", paid), at(reference))).status).toBe(422);
+    expect((await patchOrder(request("PATCH", paid), at(`ORD-${NUL}`))).status).toBe(404);
+    expect((await getOrder(request("GET", undefined), at(`ORD-${NUL}`))).status).toBe(404);
+  });
+
   it("answers 404 for an unknown order and 409 for a step the lifecycle forbids", async () => {
     const product = await createProduct();
     await postItem(request("POST", { productId: product.id }));
     const placed = await postOrder(request("POST", { email: EMAIL }));
     const { reference } = (await placed.json()).order;
 
-    expect((await getOrder(request("GET", undefined), at("ORD-UNKNOWN"))).status).toBe(404);
+    expect((await getOrder(request("GET", undefined), at("ORD-22222222"))).status).toBe(404);
 
     const skipped = await patchOrder(request("PATCH", { status: "FULFILLED" }), at(reference));
     expect(skipped.status).toBe(409);
