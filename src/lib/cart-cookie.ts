@@ -27,8 +27,3 @@ export async function readCartId(): Promise<string | null> {
 export async function writeCartId(cartId: string): Promise<void> {
   (await cookies()).set(CART_COOKIE, cartId, COOKIE_OPTIONS);
 }
-
-/** Called after checkout, so the next visit starts a fresh cart. */
-export async function clearCartId(): Promise<void> {
-  (await cookies()).delete(CART_COOKIE);
-}

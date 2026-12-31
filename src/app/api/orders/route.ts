@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseJsonBody, route } from "@/lib/api";
 import { findReplay, placeOrder } from "@/server/order-service";
-import { clearCartId, readCartId } from "@/lib/cart-cookie";
+import { readCartId } from "@/lib/cart-cookie";
 import { placeOrderSchema } from "@/lib/validation";
 import { EmptyCartError } from "@/server/errors";
 
@@ -15,6 +15,9 @@ import { EmptyCartError } from "@/server/errors";
  * A known idempotency key is answered before anything else is even looked at,
  * so a retry returns the original order (200) whatever has happened to the cart
  * in the meantime; a fresh checkout answers 201.
+ *
+ * The cookie is left alone. It leads from the ordered cart to its order until the
+ * next add starts a new cart.
  */
 export const POST = route(async (request: Request) => {
   const { email, idempotencyKey } = await parseJsonBody(request, placeOrderSchema);
@@ -26,9 +29,5 @@ export const POST = route(async (request: Request) => {
   if (!cartId) throw new EmptyCartError();
 
   const order = await placeOrder({ cartId, email, idempotencyKey });
-
-  // The cart is spent: drop the cookie so the next visit starts a new one.
-  await clearCartId();
-
   return NextResponse.json({ order }, { status: 201 });
 });

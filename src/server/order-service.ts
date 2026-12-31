@@ -306,9 +306,15 @@ async function requireOrderById(id: string): Promise<OrderView> {
   return toOrderView(order);
 }
 
-/** The reference of the order a cart was turned into, or null while it is still open. */
+/**
+ * The reference of the order a cart was turned into. Null while the cart is still
+ * open, and once the order is cancelled: the customer has bought nothing then.
+ */
 export async function findReferenceByCart(cartId: string): Promise<string | null> {
-  const order = await prisma.order.findUnique({ where: { cartId }, select: { reference: true } });
+  const order = await prisma.order.findUnique({
+    where: { cartId, status: { not: "CANCELLED" } },
+    select: { reference: true },
+  });
   return order?.reference ?? null;
 }
 

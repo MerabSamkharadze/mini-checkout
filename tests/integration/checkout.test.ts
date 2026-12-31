@@ -164,7 +164,7 @@ describe("placeOrder", () => {
     expect(await getOrCreateCartId(cartId)).not.toBe(cartId);
   });
 
-  it("can still find the order through its cart, for a customer whose answer got lost", async () => {
+  it("can still find the order through its cart, until it is cancelled", async () => {
     const product = await createProduct();
     const cartId = await createCart([{ productId: product.id, quantity: 1 }]);
     expect(await findReferenceByCart(cartId)).toBeNull();
@@ -172,6 +172,9 @@ describe("placeOrder", () => {
     const order = await placeOrder({ cartId, email: EMAIL });
 
     expect(await findReferenceByCart(cartId)).toBe(order.reference);
+
+    await transitionOrder(order.reference, "CANCELLED");
+    expect(await findReferenceByCart(cartId)).toBeNull();
   });
 });
 

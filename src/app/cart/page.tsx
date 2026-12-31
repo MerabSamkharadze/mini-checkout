@@ -23,9 +23,9 @@ async function CartContents() {
 
   if (cart.items.length > 0) return <CartEditor cart={cart} demo={isDemo} />;
 
-  // Checkout clears the cookie, so a cookie that still names an ordered cart
-  // means its answer never arrived. "Empty" would leave the customer guessing
-  // whether they had bought anything.
+  // The cookie names an ordered cart until the next add. A customer who comes here
+  // because the answer never arrived, or because they reloaded before the order
+  // page opened, must not be left guessing whether they have bought anything.
   const reference = cartId ? await findReferenceByCart(cartId) : null;
 
   if (reference) {

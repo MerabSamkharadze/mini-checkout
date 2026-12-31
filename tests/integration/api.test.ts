@@ -16,7 +16,6 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) => (jar.has(name) ? { name, value: jar.get(name) } : undefined),
     set: (name: string, value: string) => jar.set(name, value),
-    delete: (name: string) => jar.delete(name),
   }),
 }));
 
@@ -97,26 +96,37 @@ describe("cart API", () => {
 });
 
 describe("orders API", () => {
-  it("takes the order, forgets the cart, and answers a repeat with the same order", async () => {
+  it("takes the order, and answers a repeat with the same order", async () => {
     const product = await createProduct({ stock: 5 });
     await postItem(request("POST", { productId: product.id }));
     const checkout = { email: EMAIL, idempotencyKey: "one-attempt" };
 
     const placed = await postOrder(request("POST", checkout));
     expect(placed.status).toBe(201);
-    expect(jar.has(CART_COOKIE)).toBe(false);
 
     const repeated = await postOrder(request("POST", checkout));
     expect(repeated.status).toBe(200);
     expect((await repeated.json()).order.reference).toBe((await placed.json()).order.reference);
   });
 
+  it("keeps the cookie, which leads from the cart to its order, until the next add", async () => {
+    const product = await createProduct({ stock: 5 });
+    await postItem(request("POST", { productId: product.id }));
+    const cartId = jar.get(CART_COOKIE);
+
+    await postOrder(request("POST", { email: EMAIL }));
+    expect(jar.get(CART_COOKIE)).toBe(cartId);
+
+    const next = await postItem(request("POST", { productId: product.id }));
+    expect(next.status).toBe(201);
+    expect(jar.get(CART_COOKIE)).not.toBe(cartId);
+  });
+
   it("refuses to change an ordered cart, and keeps the cookie that leads to its order", async () => {
     const product = await createProduct({ stock: 5 });
     await postItem(request("POST", { productId: product.id }));
-    const cartId = jar.get(CART_COOKIE)!;
+    const cartId = jar.get(CART_COOKIE);
     await postOrder(request("POST", { email: EMAIL }));
-    jar.set(CART_COOKIE, cartId); // the answer that clears it never arrived
 
     const line = { params: Promise.resolve({ productId: product.id }) };
     const answers = [
