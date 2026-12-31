@@ -29,26 +29,35 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+/**
+ * Requests about the cart take turns, in all tabs of the shop together. The answer
+ * to an add may bring the cookie of a new cart: another add sent before it arrives
+ * would start one more cart, and the browser would keep only one of the two.
+ */
+async function cartRequest<T>(url: string, init: RequestInit): Promise<T> {
+  return navigator.locks.request("cart", () => apiRequest<T>(url, init));
+}
+
 export function addToCart(productId: string, quantity = 1) {
-  return apiRequest<{ cart: CartView }>("/api/cart/items", {
+  return cartRequest<{ cart: CartView }>("/api/cart/items", {
     method: "POST",
     body: JSON.stringify({ productId, quantity }),
   });
 }
 
 export function setCartQuantity(productId: string, quantity: number) {
-  return apiRequest<{ cart: CartView }>(`/api/cart/items/${productId}`, {
+  return cartRequest<{ cart: CartView }>(`/api/cart/items/${productId}`, {
     method: "PATCH",
     body: JSON.stringify({ quantity }),
   });
 }
 
 export function removeFromCart(productId: string) {
-  return apiRequest<{ cart: CartView }>(`/api/cart/items/${productId}`, { method: "DELETE" });
+  return cartRequest<{ cart: CartView }>(`/api/cart/items/${productId}`, { method: "DELETE" });
 }
 
 export function placeOrder(email: string, idempotencyKey: string) {
-  return apiRequest<{ order: OrderView }>("/api/orders", {
+  return cartRequest<{ order: OrderView }>("/api/orders", {
     method: "POST",
     body: JSON.stringify({ email, idempotencyKey }),
   });

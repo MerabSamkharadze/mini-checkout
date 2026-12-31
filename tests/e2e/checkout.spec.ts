@@ -6,14 +6,17 @@ test.beforeEach(() => {
   execFileSync(process.execPath, ["--import", "tsx", "prisma/seed.ts"]);
 });
 
+/** The button on the product's card. */
+const addButton = (page: Page, productName: string) =>
+  page
+    .getByRole("listitem")
+    .filter({ hasText: productName })
+    .getByRole("button", { name: "Add to cart" });
+
 /** Adds one unit with the button on the product's card, then opens the cart. */
 async function addFromCatalogue(page: Page, productName: string) {
   await page.goto("/");
-  await page
-    .getByRole("listitem")
-    .filter({ hasText: productName })
-    .getByRole("button", { name: "Add to cart" })
-    .click();
+  await addButton(page, productName).click();
   await page.getByRole("link", { name: "Cart 1" }).click();
 }
 
@@ -101,6 +104,23 @@ test("an order is dated by the visitor's clock, not by the server's", async ({ b
   await expect(placed).toHaveText(visitorsTime);
   await page.reload(); // now the page arrives as HTML from the server
   await expect(placed).toHaveText(visitorsTime);
+});
+
+test("two products added at once by a new visitor share one cart", async ({ page }) => {
+  await page.goto("/");
+
+  // The shop answers slowly: both buttons are pressed before the first add is through.
+  const bothPressed = Promise.withResolvers<void>();
+  await page.route("**/api/cart/items", async (route) => {
+    await bothPressed.promise;
+    await route.continue();
+  });
+  await addButton(page, "Ceramic Dripper").click();
+  await addButton(page, "Cold Brew Kit").click();
+  bothPressed.resolve();
+
+  await page.getByRole("link", { name: "Cart 2" }).click();
+  await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
 });
 
 test("an email that cannot be right is refused in words", async ({ page }) => {
