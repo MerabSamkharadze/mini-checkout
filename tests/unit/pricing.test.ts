@@ -12,6 +12,12 @@ describe("calculateTotals", () => {
     });
   });
 
+  it("charges shipping for a product that is given away: that cart is not empty", () => {
+    const totals = calculateTotals([{ unitPriceCents: 0, quantity: 1 }]);
+
+    expect(totals.shippingCents).toBe(DEFAULT_PRICING.flatShippingCents);
+  });
+
   it("multiplies unit price by quantity across lines", () => {
     const totals = calculateTotals([
       { unitPriceCents: 4200, quantity: 2 },

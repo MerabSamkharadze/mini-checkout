@@ -72,9 +72,7 @@ export function calculateTotals(
     }
   }
 
-  const subtotalCents = lines.reduce((sum, line) => sum + lineTotalCents(line), 0);
-
-  if (subtotalCents === 0) {
+  if (lines.length === 0) {
     return {
       currency: rules.currency,
       subtotalCents: 0,
@@ -84,6 +82,7 @@ export function calculateTotals(
     };
   }
 
+  const subtotalCents = lines.reduce((sum, line) => sum + lineTotalCents(line), 0);
   const shippingCents =
     subtotalCents >= rules.freeShippingThresholdCents ? 0 : rules.flatShippingCents;
   const taxCents = applyBasisPoints(subtotalCents, rules.taxRateBasisPoints);
