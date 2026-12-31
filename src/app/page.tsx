@@ -3,6 +3,7 @@ import { isDemo } from "@/server/demo-service";
 import { listProducts, type ProductView } from "@/server/product-service";
 import { formatMoney } from "@/domain/money";
 import { AddToCartButton } from "@/components/add-to-cart-button";
+import { PageShell } from "@/components/page-shell";
 
 export default async function CataloguePage() {
   // Live stock belongs to the request. Without this, `next build` prerenders the
@@ -11,7 +12,7 @@ export default async function CataloguePage() {
   const products = await listProducts();
 
   return (
-    <>
+    <PageShell>
       <h1 className="text-2xl font-semibold tracking-tight">Catalogue</h1>
       <p className="mt-1 text-sm text-muted">
         Stock is live: what you see here is the number the checkout will reserve.
@@ -42,7 +43,7 @@ export default async function CataloguePage() {
           </li>
         ))}
       </ul>
-    </>
+    </PageShell>
   );
 }
 

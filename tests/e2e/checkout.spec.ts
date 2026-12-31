@@ -172,6 +172,18 @@ test("a cart changed in another tab is shown before it is ordered", async ({ pag
   await expect(orderHeading(page)).toBeVisible();
 });
 
+test("the count beside the cart keeps up with another tab", async ({ page }) => {
+  await fillCart(page, "Ceramic Dripper", 1);
+
+  const anotherTab = await page.context().newPage();
+  await anotherTab.goto("/");
+  await addButton(anotherTab, "Gooseneck Kettle").click();
+  await expect(anotherTab.getByRole("link", { name: "Cart 2" })).toBeVisible();
+
+  await page.getByRole("link", { name: "MiniCheckout" }).click();
+  await expect(page.getByRole("link", { name: "Cart 2" })).toBeVisible();
+});
+
 test("an email that cannot be right is refused in words", async ({ page }) => {
   await fillCart(page, "Ceramic Dripper", 1);
   await page.getByLabel("Email for the receipt").fill("me@gmail");

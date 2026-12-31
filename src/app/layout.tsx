@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { SiteHeader } from "@/components/site-header";
 import { PRICING_COPY } from "@/domain/pricing";
 import { isDemo } from "@/server/demo-service";
 
@@ -17,8 +16,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <SiteHeader />
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">{children}</main>
+        {children}
         <footer className="border-t border-border px-4 py-6 text-center text-xs text-muted sm:px-6">
           Mini Checkout — a technical assignment. {PRICING_COPY.vat} is added at checkout; shipping is{" "}
           {PRICING_COPY.freeShipping}.{" "}

@@ -5,15 +5,16 @@ import { isDemo } from "@/server/demo-service";
 import { findReferenceByCart } from "@/server/order-service";
 import { CartEditor } from "@/components/cart-editor";
 import { Notice } from "@/components/notice";
+import { PageShell } from "@/components/page-shell";
 
 export const metadata: Metadata = { title: "Cart — Mini Checkout" };
 
 export default function CartPage() {
   return (
-    <>
+    <PageShell>
       <h1 className="text-2xl font-semibold tracking-tight">Your cart</h1>
       <CartContents />
-    </>
+    </PageShell>
   );
 }
 

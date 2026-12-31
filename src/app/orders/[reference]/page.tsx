@@ -5,6 +5,7 @@ import { findOrderByReference } from "@/server/order-service";
 import { formatMoney } from "@/domain/money";
 import { LocalTime } from "@/components/local-time";
 import { OrderActions } from "@/components/order-actions";
+import { PageShell } from "@/components/page-shell";
 import type { OrderStatus } from "@/generated/prisma/client";
 
 export const metadata: Metadata = { title: "Order — Mini Checkout" };
@@ -16,7 +17,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
   if (!order) notFound();
 
   return (
-    <>
+    <PageShell>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Order {order.reference}</h1>
@@ -84,7 +85,7 @@ export default async function OrderPage({ params }: { params: Promise<{ referenc
           </Link>
         </div>
       </div>
-    </>
+    </PageShell>
   );
 }
 
