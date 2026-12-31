@@ -20,17 +20,14 @@ function createPrismaClient() {
 }
 
 /**
- * One client per process. Next.js replaces modules on every hot reload in
- * development, so the instance is parked on `globalThis` to stop the dev server
- * from opening a new connection pool on every file save.
+ * One client, and with it one connection pool, per process. Next.js loads this
+ * module more than once: it bundles pages and route handlers apart, and in
+ * development replaces modules on every hot reload. So the instance is parked on
+ * `globalThis`, where every copy finds it.
  */
 const globalForPrisma = globalThis as unknown as { prisma?: ReturnType<typeof createPrismaClient> };
 
-export const prisma = globalForPrisma.prisma ?? createPrismaClient();
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-}
+export const prisma = (globalForPrisma.prisma ??= createPrismaClient());
 
 export type Db = typeof prisma;
 /** The transactional client handed to `prisma.$transaction(async (tx) => …)`. */
